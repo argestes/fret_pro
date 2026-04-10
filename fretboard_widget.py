@@ -2,24 +2,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QImage, QPaintEvent, QPainter, QPen
-from PySide6.QtWidgets import QFileDialog, QWidget
+from PySide6.QtGui import QColor, QFont, QPaintEvent, QPainter, QPen
+from PySide6.QtWidgets import QWidget
 
-# Standard tuning, string index 0 = high E (top) → 5 = low E (bottom).
-_OPEN_PCS_HI_TO_LO: tuple[int, ...] = (4, 11, 7, 2, 9, 4)  # E B G D A E
+from note import Note
 
-# E minor pentatonic: E G A B D → pitch classes and pentatonic degree (1 = root E).
-_E_MIN_PENT: frozenset[int] = frozenset({2, 4, 7, 9, 11})
-_PENT_DEGREE_LABEL: dict[int, str] = {
-    4: "1",
-    7: "2",
-    9: "3",
-    11: "4",
-    2: "5",
-}
 
 SCALE_DISPLAY_NAME = "E minor pentatonic"
 
@@ -83,19 +72,20 @@ PALETTE_PRINT_GRAY = FretboardPalette(
 
 
 def _fret_center_x(x_nut: float, fret_step: float, x_end: float, fret: int) -> float:
-    raw = x_nut + (fret + 0.5) * fret_step
+    raw = x_nut + ((fret -1 ) + 0.5) * fret_step
     return min(raw, x_end - 8.0)
 
 
 def paint_fretboard(
-    painter: QPainter,
-    rect: QRectF,
-    *,
-    num_frets: int,
-    num_strings: int,
-    palette: FretboardPalette,
-    title: str | None,
-    title_color: QColor,
+        painter: QPainter,
+        rect: QRectF,
+        fretboard: list[list[Note]],
+        highlighted_notes: list[Note],
+        *,
+        palette: FretboardPalette,
+        title: str | None,
+        title_color: QColor,
+
 ) -> None:
     """Paint fretboard into rect. If title is set, reserve a band at the top for it."""
     w = rect.width()
@@ -125,22 +115,30 @@ def paint_fretboard(
 
     if board_h < 60:
         return
-
+    #
     margin_x = max(24.0, w * 0.028)
     margin_y_top = max(36.0, board_h * 0.14)
     margin_y_bot = max(14.0, board_h * 0.06)
     nut_w = max(12.0, w * 0.0085)
 
-    x_nut = rect.left() + margin_x
+    x_nut = rect.left() + margin_x + 100
     x_end = rect.right() - margin_x
     if x_end - x_nut < 40:
         return
+    #
+
+    if not fretboard:
+        return
+
+    num_frets = len(fretboard[0])
+    num_strings = len(fretboard)
 
     fret_step = (x_end - x_nut) / num_frets
     label_pt = int(max(12, min(fret_step * 0.72, 28)))
     label_h = max(18.0, label_pt * 1.3)
     label_above = max(38.0, label_h + 10.0)
     margin_y_top = max(margin_y_top, label_above + 4.0)
+    #
 
     inner_h = board_h - margin_y_top - margin_y_bot
     y_top = board_top + margin_y_top
@@ -153,16 +151,19 @@ def paint_fretboard(
     painter.setPen(QPen(palette.board_pen, 1))
     painter.setBrush(palette.board_fill)
     painter.drawRect(board)
-
+    #
     nut_rect = QRectF(x_nut - nut_w, y_top, nut_w, inner_h)
     painter.setPen(Qt.PenStyle.NoPen)
     painter.setBrush(palette.nut)
     painter.drawRect(nut_rect)
+
+
     nut_rim_w = max(2, min(int(nut_w * 0.22), 5))
     painter.setPen(QPen(palette.nut_edge, nut_rim_w))
     painter.drawLine(QPointF(x_nut, y_top), QPointF(x_nut, y_bot))
     painter.setPen(QPen(palette.nut_edge, max(1, nut_rim_w - 1)))
     painter.drawLine(QPointF(x_nut - nut_w, y_top), QPointF(x_nut - nut_w, y_bot))
+
 
     fret_pen = QPen(palette.fret)
     fret_pen.setWidth(max(1, int(w / 600)))
@@ -182,7 +183,9 @@ def paint_fretboard(
             Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom,
             str(i),
         )
+    #
 
+    ## Draws inlays
     cy = y_top + inner_h / 2
     inlay_r = max(3.5, min(inner_h * 0.035, 6.0))
     painter.setPen(Qt.PenStyle.NoPen)
@@ -192,7 +195,7 @@ def paint_fretboard(
             continue
         cx = x_nut + (fret - 0.5) * fret_step
         painter.drawEllipse(QRectF(cx - inlay_r, cy - inlay_r, 2 * inlay_r, 2 * inlay_r))
-    off = inner_h * 0.22
+    off = inner_h * 0.12
     for fret in _DOUBLE_INLAY_FRETS:
         if fret > num_frets:
             continue
@@ -204,7 +207,7 @@ def paint_fretboard(
     for i in range(num_strings):
         t = (i + 0.5) / num_strings
         y = y_top + t * inner_h
-        pen_w = max(1, int(1 + (num_strings - 1 - i) // 2))
+        pen_w = max(1, int(1 + i // 2))
         pen = QPen(palette.string)
         pen.setWidth(pen_w)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
@@ -214,17 +217,21 @@ def paint_fretboard(
     dot_r = max(8.0, min(fret_step * 0.38, inner_h / num_strings * 0.42))
     note_pt = max(8, int(dot_r * 1.05))
     painter.setFont(QFont("Segoe UI", note_pt, QFont.Weight.Bold))
-    for s in range(num_strings):
-        open_pc = _OPEN_PCS_HI_TO_LO[s]
-        y = y_top + (s + 0.5) / num_strings * inner_h
-        for fret in range(0, num_frets + 1):
-            pc = (open_pc + fret) % 12
-            if pc not in _E_MIN_PENT:
+    for string_index in range(len(fretboard)):
+        string_spacing = inner_h / num_strings
+        y = y_top + (num_strings - (string_index + 0.5)) * string_spacing
+        for fret_index, fret in enumerate(fretboard[string_index]):
+
+            if fret not in highlighted_notes:
                 continue
-            label = _PENT_DEGREE_LABEL[pc]
-            cx = _fret_center_x(x_nut, fret_step, x_end, fret)
+
+            label = fret.to_name()
+            cx = _fret_center_x(x_nut, fret_step, x_end, fret_index)
+            if fret_index == 0:
+                cx = cx - nut_w
+
             er = QRectF(cx - dot_r, y - dot_r, 2 * dot_r, 2 * dot_r)
-            if label == "1":
+            if fret == highlighted_notes[0]:
                 fill = palette.dot_root_fill
                 edge = palette.dot_root_edge
                 edge_w = max(3, int(dot_r / 3.2))
@@ -245,8 +252,8 @@ _EXPORT_HEIGHT = 2550
 
 
 class StringBoardWidget(QWidget):
-    NUM_STRINGS = 6
-    NUM_FRETS = 18
+    # NUM_STRINGS = 6
+    # NUM_FRETS = 18
 
     def paintEvent(self, event: QPaintEvent) -> None:
         del event
@@ -255,35 +262,43 @@ class StringBoardWidget(QWidget):
         paint_fretboard(
             painter,
             QRectF(self.rect()),
-            num_frets=self.NUM_FRETS,
-            num_strings=self.NUM_STRINGS,
+            self.fretboard,
+            self.highlight_notes,
             palette=PALETTE_SCREEN,
             title=None,
             title_color=QColor("#f5f5f4"),
         )
 
-    def export_grayscale_landscape_png(self, parent: QWidget | None = None) -> None:
-        path_str, _ = QFileDialog.getSaveFileName(
-            parent,
-            "Save fretboard image",
-            str(Path.home() / "fretboard.png"),
-            "PNG image (*.png)",
-        )
-        if not path_str:
-            return
+    # def export_grayscale_landscape_png(self, parent: QWidget | None = None) -> None:
+    #     path_str, _ = QFileDialog.getSaveFileName(
+    #         parent,
+    #         "Save fretboard image",
+    #         str(Path.home() / "fretboard.png"),
+    #         "PNG image (*.png)",
+    #     )
+    #     if not path_str:
+    #         return
+    #
+    #     img = QImage(_EXPORT_WIDTH, _EXPORT_HEIGHT, QImage.Format.Format_ARGB32)
+    #     img.fill(PALETTE_PRINT_GRAY.bg)
+    #     painter = QPainter(img)
+    #     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    #     paint_fretboard(
+    #         painter,
+    #         QRectF(0, 0, _EXPORT_WIDTH, _EXPORT_HEIGHT),
+    #         num_frets=self.NUM_FRETS,
+    #         num_strings=self.NUM_STRINGS,
+    #         palette=PALETTE_PRINT_GRAY,
+    #         title=SCALE_DISPLAY_NAME,
+    #         title_color=QColor("#101010"),
+    #     )
+    #     painter.end()
+    #     img.save(path_str)
 
-        img = QImage(_EXPORT_WIDTH, _EXPORT_HEIGHT, QImage.Format.Format_ARGB32)
-        img.fill(PALETTE_PRINT_GRAY.bg)
-        painter = QPainter(img)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        paint_fretboard(
-            painter,
-            QRectF(0, 0, _EXPORT_WIDTH, _EXPORT_HEIGHT),
-            num_frets=self.NUM_FRETS,
-            num_strings=self.NUM_STRINGS,
-            palette=PALETTE_PRINT_GRAY,
-            title=SCALE_DISPLAY_NAME,
-            title_color=QColor("#101010"),
-        )
-        painter.end()
-        img.save(path_str)
+    def set_fretboard(self, fretboard):
+        self.fretboard = fretboard
+        self.highlight_notes = []
+
+    def set_highlighted_notes(self, notes):
+        self.highlight_notes = notes
+        self.root_note = notes[0]
