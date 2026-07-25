@@ -1,0 +1,47 @@
+import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+
+plugins {
+    kotlin("multiplatform")
+    id("org.jetbrains.kotlin.plugin.compose")
+    id("org.jetbrains.compose")
+}
+
+kotlin {
+    jvm("desktop")
+    jvmToolchain(17)
+
+    sourceSets {
+        commonMain.dependencies {
+            implementation(compose.runtime)
+            implementation(compose.foundation)
+            implementation(compose.material3)
+            implementation(compose.ui)
+        }
+        commonTest.dependencies {
+            implementation(kotlin("test"))
+        }
+        val desktopMain by getting {
+            dependencies {
+                implementation(compose.desktop.currentOs)
+            }
+        }
+    }
+}
+
+compose.desktop {
+    application {
+        mainClass = "com.fretpro.MainKt"
+
+        nativeDistributions {
+            targetFormats(TargetFormat.Dmg)
+            packageName = "Fret Pro"
+            packageVersion = "1.0.0"
+            description = "Explore guitar scales across the fretboard."
+            vendor = "Fret Pro"
+
+            macOS {
+                bundleID = "com.fretpro.app"
+            }
+        }
+    }
+}
