@@ -7,20 +7,28 @@ or rendering off the client.
 
 ### Project layout
 
-- `composeApp`: the existing Compose desktop UI and client-side music model.
+- `composeApp`: the shared Compose desktop/Wasm UI and client-side music model.
 - `shared`: platform-neutral serializable API contracts and Ktor client. It has
-  JVM and JavaScript targets so a future Compose web UI can use the same
-  contracts, including the separate `ProjectApi` and `AdminApi` clients.
+  JVM, JavaScript, and Wasm targets so both Compose clients can use the same
+  `ProjectApi` and `AdminApi` contracts.
 - `server`: one Ktor modular monolith with PostgreSQL persistence.
 
-The desktop UI does not connect automatically or require the server, so its
-existing behavior remains unchanged.
+The UI does not connect automatically or require the server yet, so its
+local-first behavior remains unchanged.
 
 ### Run the macOS app
 
 ```bash
 ./gradlew :composeApp:run
 ```
+
+### Run the web app
+
+```bash
+./gradlew :composeApp:wasmJsBrowserDevelopmentRun
+```
+
+The development server prints the local preview URL when it starts.
 
 ### Run the backend locally
 
@@ -31,7 +39,8 @@ cp .env.example .env
 docker compose up --build
 ```
 
-The API is then available at `http://localhost:8080`; verify it with:
+The API is available at `http://localhost:8080` and the packaged web UI at
+`http://localhost:8081`; verify the API with:
 
 ```bash
 curl http://localhost:8080/health
@@ -110,10 +119,8 @@ cannot change their own global role, reducing accidental lockout.
 There is deliberately no public “first user becomes admin” endpoint. After
 registering the initial operator locally, bootstrap that account directly:
 
-```bash
-docker compose exec postgres psql -U fretpro -d fretpro \
-  -c "UPDATE app_user SET system_role = 'ADMIN' WHERE email = 'admin@example.com';"
-```
+See the [App-server installation handoff](docs/APPSERVER_INSTALLATION.md) for
+the audited initial-admin promotion command.
 
 Afterward, that administrator can grant the role to another account through the
 admin API. Production operators should perform the bootstrap through an audited
@@ -122,7 +129,8 @@ database console or migration process.
 ### Test
 
 ```bash
-./gradlew :composeApp:desktopTest :shared:allTests :server:test
+./gradlew :composeApp:desktopTest :composeApp:wasmJsBrowserTest \
+  :shared:allTests :shared:wasmJsBrowserTest :server:test
 ```
 
 ### Build a macOS installer
@@ -134,14 +142,22 @@ database console or migration process.
 The original PySide6 prototype remains in the repository as a reference during
 the migration.
 
+### Current UI flow
+
+The shared Compose UI opens on an E-flat natural minor fretboard. A scale can be
+added directly to a new song project, where it becomes the first item in an
+ordered section timeline. Project state is currently in-memory; persistence and
+collaboration are available through the shared API client but are not yet wired
+into the UI.
+
 ### Production deployment
 
-Build the included `Dockerfile` as one stateless service and run it with a
-managed PostgreSQL database in the same region. Cloud Run is a suitable initial
-target. Run migrations before directing production traffic when multiple
-instances are introduced, retain automated database backups, and store database
-credentials in the platform's secret manager. No queue, WebSocket service,
-GraphQL layer, or additional microservice is required.
+The combined Compose stack builds the Ktor API, PostgreSQL, and a static Nginx
+container for the Compose/Wasm web UI. Run migrations before directing
+production traffic when multiple API instances are introduced, retain automated
+database backups, and store database credentials in the platform's secret
+manager. No queue, WebSocket service, GraphQL layer, or additional application
+microservice is required.
 
 Before opening registration on the public internet, put TLS and request-rate
 limits in front of the service and add email verification through the chosen

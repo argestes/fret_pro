@@ -1,3 +1,5 @@
+import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
+
 plugins {
     kotlin("multiplatform")
     kotlin("plugin.serialization")
@@ -9,6 +11,10 @@ kotlin {
     jvmToolchain(17)
     jvm()
     js {
+        browser()
+    }
+    @OptIn(ExperimentalWasmDsl::class)
+    wasmJs {
         browser()
     }
 
@@ -23,6 +29,9 @@ kotlin {
             implementation("io.ktor:ktor-client-cio:$ktorVersion")
         }
         jsMain.dependencies {
+            implementation("io.ktor:ktor-client-js:$ktorVersion")
+        }
+        wasmJsMain.dependencies {
             implementation("io.ktor:ktor-client-js:$ktorVersion")
         }
         commonTest.dependencies {

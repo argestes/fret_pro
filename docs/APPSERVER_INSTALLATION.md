@@ -1,10 +1,14 @@
 # FretPro App-server installation handoff
 
 This guide is for the OpenCloud agent managing the Linux App-server. It deploys
-the Ktor API and PostgreSQL database from the
-`codex/backend-shared-projects` branch. The separate
-`codex/song-project-ui` branch is a web UI preview and is not served by this
-Compose stack.
+the Ktor API, PostgreSQL database, and Compose/Wasm web UI from the combined
+`codex/fullstack-integration` branch.
+
+The current web UI is a runnable local-first song timeline and fretboard. The
+shared API client is compiled into the same multiplatform project, but sign-in
+and remote save/sync screens are not wired into the UI yet. Deploying this
+branch makes both surfaces available without implying live collaboration in the
+browser.
 
 ## 1. Host prerequisites
 
@@ -45,7 +49,7 @@ docker run --rm hello-world
 Membership in the `docker` group is effectively root-level access. Grant it
 only to a trusted automation account and protect that account's credentials.
 
-## 2. Fetch the backend branch
+## 2. Fetch the combined deployment branch
 
 Choose a durable application directory owned by `codex`:
 
@@ -53,7 +57,7 @@ Choose a durable application directory owned by `codex`:
 sudo install -d -o codex -g codex /srv/fretpro
 sudo -u codex git clone https://github.com/argestes/fret_pro.git /srv/fretpro
 cd /srv/fretpro
-sudo -u codex git switch codex/backend-shared-projects
+sudo -u codex git switch codex/fullstack-integration
 ```
 
 For later upgrades, fetch without rewriting local history:
@@ -61,8 +65,8 @@ For later upgrades, fetch without rewriting local history:
 ```bash
 cd /srv/fretpro
 git fetch origin
-git switch codex/backend-shared-projects
-git pull --ff-only origin codex/backend-shared-projects
+git switch codex/fullstack-integration
+git pull --ff-only origin codex/fullstack-integration
 ```
 
 ## 3. Configure secrets
@@ -81,13 +85,14 @@ Set at least:
 - `POSTGRES_DB` and `POSTGRES_USER`: database identifiers if the defaults are
   unsuitable.
 - `APP_PORT`: loopback port used by the TLS reverse proxy.
+- `WEB_PORT`: loopback port for the static Compose/Wasm web container.
 - `POSTGRES_PORT`: loopback-only maintenance port; it must not be exposed
   publicly.
 
 Do not commit `.env`; it is ignored by Git. Prefer the OpenCloud secret manager
 if it can securely materialize these variables for Compose. The Compose file
-binds both API and database ports to `127.0.0.1`, so external traffic must pass
-through the server's TLS reverse proxy.
+binds the API, web UI, and database ports to `127.0.0.1`, so external traffic
+must pass through the server's TLS reverse proxy.
 
 ## 4. Build and start
 
@@ -96,7 +101,7 @@ As `codex`:
 ```bash
 cd /srv/fretpro
 docker compose config
-docker compose build --pull server
+docker compose build --pull server web
 docker compose up -d
 docker compose ps
 ```
@@ -112,23 +117,31 @@ Inspect startup and migration output:
 ```bash
 docker compose logs --tail=200 postgres
 docker compose logs --tail=200 server
+docker compose logs --tail=200 web
 ```
 
 ## 5. Health checks and reverse proxy
 
-The local health endpoint is:
+The local API and web checks are:
 
 ```bash
 curl --fail --silent "http://$(docker compose port server 8080)/health"
+curl --fail --silent "http://$(docker compose port web 80)/"
 ```
 
-It should return `{"status":"ok"}`. Configure the platform health probe to use
-`GET /health`. Terminate HTTPS at the reverse proxy and forward only to the
-loopback `APP_PORT`. Do not expose PostgreSQL or the Ktor container directly to
-the internet.
+The API should return `{"status":"ok"}` and the web check should return HTML.
+Configure the API health probe to use `GET /health`. Terminate HTTPS at the
+reverse proxy. A same-origin layout is recommended:
 
-The API does not enable permissive browser CORS. When the production web origin
-is chosen, configure an explicit allowlist for that HTTPS origin; never use
+- `/` to the loopback `WEB_PORT`
+- `/v1/*` and `/health` to the loopback `APP_PORT`
+
+Do not expose PostgreSQL, Ktor, or the static web container directly to the
+internet.
+
+The API does not enable permissive browser CORS. The same-origin proxy layout
+avoids needing CORS. If the API and UI are placed on different origins,
+configure an explicit allowlist for the exact HTTPS UI origin; never use
 wildcard origins with authenticated requests.
 
 ## 6. Bootstrap the first administrator
@@ -151,9 +164,9 @@ Global admin status does not grant access to private project sections or notes;
 normal project membership remains independently enforced.
 
 Before public registration, add email verification and rate limiting at the
-application edge. Store bearer tokens securely. A future browser client should
-prefer in-memory tokens or secure, HTTP-only cookies rather than persistent
-JavaScript-readable storage.
+application edge. Store bearer tokens securely. When backend authentication is
+wired into the current browser UI, prefer in-memory tokens or secure, HTTP-only
+cookies rather than persistent JavaScript-readable storage.
 
 ## 7. Backups and restore rehearsal
 
@@ -192,9 +205,9 @@ Before each upgrade:
 
 1. Take and verify a database backup.
 2. Record the currently deployed Git commit and image ID.
-3. Fetch and fast-forward the backend branch.
-4. Build the new image.
-5. Start it and check `/health` and logs.
+3. Fetch and fast-forward the combined deployment branch.
+4. Build the new API and web images.
+5. Start them and check both health endpoints and logs.
 
 Commands:
 
@@ -203,10 +216,11 @@ cd /srv/fretpro
 git rev-parse HEAD
 docker compose images
 git fetch origin
-git pull --ff-only origin codex/backend-shared-projects
-docker compose build --pull server
-docker compose up -d server
+git pull --ff-only origin codex/fullstack-integration
+docker compose build --pull server web
+docker compose up -d
 curl --fail "http://$(docker compose port server 8080)/health"
+curl --fail "http://$(docker compose port web 80)/"
 ```
 
 Application rollback can use the previously recorded commit and image. Database

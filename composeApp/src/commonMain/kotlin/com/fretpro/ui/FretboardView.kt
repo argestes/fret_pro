@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.fretpro.music.AccidentalStyle
 import com.fretpro.music.Fretboard
 import com.fretpro.music.Scale
 
@@ -38,6 +39,7 @@ fun FretboardView(
     fretboard: Fretboard,
     scale: Scale,
     showNoteNames: Boolean,
+    accidentalStyle: AccidentalStyle = AccidentalStyle.SHARPS,
     modifier: Modifier = Modifier,
 ) {
     BoxWithConstraints(
@@ -140,7 +142,7 @@ fun FretboardView(
                 }
                 val centerY = numberHeight + stringSpacing * (stringIndex + 0.5f)
                 NoteMarker(
-                    label = position.note.displayName,
+                    label = position.note.displayName(accidentalStyle),
                     isRoot = position.note == scale.root,
                     showLabel = showNoteNames,
                     size = markerSize,

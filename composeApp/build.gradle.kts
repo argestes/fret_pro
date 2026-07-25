@@ -1,4 +1,5 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 
 plugins {
     kotlin("multiplatform")
@@ -8,6 +9,15 @@ plugins {
 
 kotlin {
     jvm("desktop")
+    @OptIn(ExperimentalWasmDsl::class)
+    wasmJs {
+        browser {
+            commonWebpackConfig {
+                outputFileName = "fret-pro.js"
+            }
+        }
+        binaries.executable()
+    }
     jvmToolchain(17)
 
     sourceSets {
