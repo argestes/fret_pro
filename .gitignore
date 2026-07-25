@@ -13,6 +13,8 @@ wheels/
 .gradle/
 **/build/
 local.properties
+.env
+kotlin-js-store/
 
 # macOS
 .DS_Store
