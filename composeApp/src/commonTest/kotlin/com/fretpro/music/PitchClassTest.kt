@@ -17,7 +17,7 @@ class PitchClassTest {
     @Test
     fun rendersEnharmonicPitchNamesForTheRequestedStyle() {
         assertEquals("D♯", PitchClass.D_SHARP.displayName(AccidentalStyle.SHARPS))
-        assertEquals("E♭", PitchClass.D_SHARP.displayName(AccidentalStyle.FLATS))
+        assertEquals("Eb", PitchClass.D_SHARP.displayName(AccidentalStyle.FLATS))
         assertEquals("C", PitchClass.C.displayName(AccidentalStyle.FLATS))
     }
 

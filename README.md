@@ -10,6 +10,14 @@ so mobile targets can be added without another rewrite.
 ./gradlew :composeApp:run
 ```
 
+### Run the web app
+
+```bash
+./gradlew :composeApp:wasmJsBrowserDevelopmentRun
+```
+
+The development server prints the local preview URL when it starts.
+
 ### Test
 
 ```bash

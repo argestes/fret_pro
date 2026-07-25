@@ -27,11 +27,11 @@ enum class PitchClass(val semitone: Int, val displayName: String) {
             displayName
         } else {
             when (this) {
-                C_SHARP -> "D♭"
-                D_SHARP -> "E♭"
-                F_SHARP -> "G♭"
-                G_SHARP -> "A♭"
-                A_SHARP -> "B♭"
+                C_SHARP -> "Db"
+                D_SHARP -> "Eb"
+                F_SHARP -> "Gb"
+                G_SHARP -> "Ab"
+                A_SHARP -> "Bb"
                 else -> displayName
             }
         }

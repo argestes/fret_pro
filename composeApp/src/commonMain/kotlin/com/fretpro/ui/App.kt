@@ -430,7 +430,7 @@ private fun <T> LabeledDropdown(
             ) {
                 Text(value)
                 Spacer(Modifier.width(16.dp))
-                Text("⌄", color = Lime)
+                Text("v", color = Lime)
             }
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 values.forEach { item ->
