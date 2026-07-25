@@ -9,8 +9,16 @@ class PitchClassTest {
     fun parsesSharpsFlatsAndUnicodeAccidentals() {
         assertEquals(PitchClass.C_SHARP, PitchClass.parse("C#"))
         assertEquals(PitchClass.C_SHARP, PitchClass.parse("D♭"))
+        assertEquals(PitchClass.D_SHARP, PitchClass.parse("Eb"))
         assertEquals(PitchClass.A_SHARP, PitchClass.parse("Bb"))
         assertEquals(PitchClass.F_SHARP, PitchClass.parse("F♯"))
+    }
+
+    @Test
+    fun rendersEnharmonicPitchNamesForTheRequestedStyle() {
+        assertEquals("D♯", PitchClass.D_SHARP.displayName(AccidentalStyle.SHARPS))
+        assertEquals("E♭", PitchClass.D_SHARP.displayName(AccidentalStyle.FLATS))
+        assertEquals("C", PitchClass.C.displayName(AccidentalStyle.FLATS))
     }
 
     @Test

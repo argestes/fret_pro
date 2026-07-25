@@ -1,5 +1,10 @@
 package com.fretpro.music
 
+enum class AccidentalStyle {
+    SHARPS,
+    FLATS,
+}
+
 enum class PitchClass(val semitone: Int, val displayName: String) {
     C(0, "C"),
     C_SHARP(1, "C♯"),
@@ -16,6 +21,20 @@ enum class PitchClass(val semitone: Int, val displayName: String) {
 
     fun transpose(semitones: Int): PitchClass =
         entries.first { it.semitone == (this.semitone + semitones).mod(12) }
+
+    fun displayName(style: AccidentalStyle): String =
+        if (style == AccidentalStyle.SHARPS) {
+            displayName
+        } else {
+            when (this) {
+                C_SHARP -> "D♭"
+                D_SHARP -> "E♭"
+                F_SHARP -> "G♭"
+                G_SHARP -> "A♭"
+                A_SHARP -> "B♭"
+                else -> displayName
+            }
+        }
 
     companion object {
         fun parse(value: String): PitchClass {
