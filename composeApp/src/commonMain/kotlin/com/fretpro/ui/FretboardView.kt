@@ -32,6 +32,7 @@ private val BoardEdge = Color(0xFF3B3C34)
 private val FretWire = Color(0xFF777A72)
 private val StringColor = Color(0xFFD0D0C5)
 private val InlayColor = Color(0xFF55584F)
+private val ContextRing = Color(0xFF8A8E82)
 private val SingleInlays = setOf(3, 5, 7, 9, 15, 17)
 
 @Composable
@@ -58,8 +59,9 @@ fun FretboardView(
         val boardHeight = maxHeight - numberHeight - bottomPadding
         val stringSpacing = boardHeight / fretboard.stringsHighToLow.size
         val markerSize = minOf(32.dp, stringSpacing * 0.72f, fretWidth * 0.72f)
+        val contextSize = minOf(14.dp, markerSize * 0.42f)
 
-        Canvas(Modifier.matchParentSize()) {
+        Canvas(modifier.matchParentSize()) {
             val left = leftPadding.toPx()
             val boardLeft = (leftPadding + openWidth).toPx()
             val top = numberHeight.toPx()
@@ -135,11 +137,43 @@ fun FretboardView(
             )
         }
 
+        // Scale context first (rings), then voicing markers on top.
         fretboard.stringsHighToLow.forEachIndexed { stringIndex, positions ->
-            positions.filter { position ->
-                highlightedPositions?.contains(VoicingPosition(stringIndex, position.fret))
-                    ?: (position.note in highlightedNotes)
-            }.forEach { position ->
+            positions.forEach { position ->
+                val voicingKey = VoicingPosition(stringIndex, position.fret)
+                val inVoicing = highlightedPositions?.contains(voicingKey) == true
+                val inContext = position.note in highlightedNotes
+                if (!inContext || inVoicing || highlightedPositions == null) return@forEach
+
+                val centerX = if (position.fret == 0) {
+                    leftPadding + openWidth / 2
+                } else {
+                    leftPadding + openWidth + fretWidth * (position.fret - 0.5f)
+                }
+                val centerY = numberHeight + stringSpacing * (stringIndex + 0.5f)
+                ScaleContextDot(
+                    isRoot = position.note == root,
+                    size = contextSize,
+                    modifier = Modifier.offset(
+                        x = centerX - contextSize / 2,
+                        y = centerY - contextSize / 2,
+                    ),
+                )
+            }
+        }
+
+        fretboard.stringsHighToLow.forEachIndexed { stringIndex, positions ->
+            positions.forEach { position ->
+                val voicingKey = VoicingPosition(stringIndex, position.fret)
+                val inVoicing = highlightedPositions?.contains(voicingKey) == true
+                val inContext = position.note in highlightedNotes
+                val showAsPrimary = when {
+                    inVoicing -> true
+                    highlightedPositions == null && inContext -> true
+                    else -> false
+                }
+                if (!showAsPrimary) return@forEach
+
                 val centerX = if (position.fret == 0) {
                     leftPadding + openWidth / 2
                 } else {
@@ -160,6 +194,20 @@ fun FretboardView(
         }
     }
 }
+
+@Composable
+private fun ScaleContextDot(
+    isRoot: Boolean,
+    size: Dp,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .size(size)
+            .border(1.5.dp, if (isRoot) Lime else ContextRing, CircleShape),
+    )
+}
+
 @Composable
 private fun NoteMarker(
     label: String,

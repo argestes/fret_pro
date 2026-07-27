@@ -4,6 +4,7 @@ import com.fretpro.music.AccidentalStyle
 import com.fretpro.music.ChordType
 import com.fretpro.music.PitchClass
 import com.fretpro.music.ScaleType
+import com.fretpro.music.symbol
 
 /**
  * A song section is an arrangement container, not a single saved harmony.
@@ -53,6 +54,10 @@ data class SavedChord(
             "A saved standard-tuning voicing needs six string assignments."
         }
     }
+
+    /** New Real Book style chord symbol, e.g. EbMA7, CMI7, Bb7sus. */
+    val symbol: String
+        get() = type.symbol(root, accidentalStyle)
 
     val fingering: String?
         get() = voicingFretsLowToHigh?.joinToString(" ") { it?.toString() ?: "x" }

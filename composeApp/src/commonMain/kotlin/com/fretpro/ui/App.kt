@@ -43,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -80,22 +81,6 @@ private data class TrainingRoadmapStep(
     val passage: ScalePassage,
 )
 
-private val ChordType.shortLabel: String
-    get() = when (this) {
-        ChordType.MAJOR -> ""
-        ChordType.MINOR -> "m"
-        ChordType.DIMINISHED -> "dim"
-        ChordType.AUGMENTED -> "+"
-        ChordType.SUSPENDED_SECOND -> "sus2"
-        ChordType.SUSPENDED_FOURTH -> "sus4"
-        ChordType.MAJOR_SIXTH -> "6"
-        ChordType.DOMINANT_SEVENTH -> "7"
-        ChordType.DOMINANT_SEVENTH_SUSPENDED_FOURTH -> "7sus4"
-        ChordType.DOMINANT_SEVENTH_SHARP_ELEVENTH -> "7(#11)"
-        ChordType.MAJOR_SEVENTH -> "maj7"
-        ChordType.MINOR_SEVENTH -> "m7"
-    }
-
 @Composable
 fun FretProApp() {
     var root by remember { mutableStateOf(DefaultRoot) }
@@ -120,7 +105,8 @@ fun FretProApp() {
     }
     val selectedVoicing = chordVoicings.firstOrNull { it.fretsLowToHigh == selectedVoicingFrets }
         ?: chordVoicings.firstOrNull()
-    val highlightedNotes = if (harmonyKind == HarmonyKind.SCALE) scale.notes else chord.notes
+    // Always keep the related scale on the board; a selected voicing draws on top of it.
+    val highlightedNotes = scale.notes
     val highlightedPositions = selectedVoicing?.positions.takeIf { harmonyKind == HarmonyKind.CHORD }
     val harmonyTypeName = if (harmonyKind == HarmonyKind.SCALE) scaleType.displayName else chordType.displayName
     val selectionLabel = "${root.displayName(accidentalStyle)} $harmonyTypeName"
@@ -767,8 +753,7 @@ private fun SectionCard(
                 ) {
                     section.chords.forEach { savedChord ->
                         HarmonyChip(
-                            label = savedChord.root.displayName(savedChord.accidentalStyle) +
-                                savedChord.type.shortLabel,
+                            label = savedChord.symbol,
                             highlighted = false,
                             onClick = { onChordSelected(savedChord) },
                         )
@@ -1142,10 +1127,20 @@ private fun FretboardPanel(
                 Spacer(Modifier.width(16.dp))
                 LegendDot(isRoot = false)
                 Text(
-                    if (harmonyKind == HarmonyKind.CHORD) "Played note" else "Scale note",
+                    if (harmonyKind == HarmonyKind.CHORD) "Voicing" else "Scale note",
                     color = Muted,
                     fontSize = 12.sp,
                 )
+                if (harmonyKind == HarmonyKind.CHORD) {
+                    Spacer(Modifier.width(16.dp))
+                    Box(
+                        modifier = Modifier
+                            .padding(end = 6.dp)
+                            .size(12.dp)
+                            .border(1.5.dp, Color(0xFF8A8E82), CircleShape),
+                    )
+                    Text("Scale", color = Muted, fontSize = 12.sp)
+                }
             }
             if (
                 harmonyKind == HarmonyKind.CHORD &&

@@ -7,21 +7,29 @@ enum class HarmonyKind(val displayName: String) {
 
 enum class ChordType(
     val displayName: String,
+    /**
+     * New Real Book / Brandt-Roemer chord-symbol suffix (root excluded).
+     * Examples: "", "MI", "MA7", "7", "7sus", "7(#11)".
+     */
+    val symbolSuffix: String,
     val intervals: Set<Int>,
 ) {
-    MAJOR("Major", setOf(0, 4, 7)),
-    MINOR("Minor", setOf(0, 3, 7)),
-    DIMINISHED("Diminished", setOf(0, 3, 6)),
-    AUGMENTED("Augmented", setOf(0, 4, 8)),
-    SUSPENDED_SECOND("Suspended 2", setOf(0, 2, 7)),
-    SUSPENDED_FOURTH("Suspended 4", setOf(0, 5, 7)),
-    MAJOR_SIXTH("Major 6", setOf(0, 4, 7, 9)),
-    DOMINANT_SEVENTH("Dominant 7", setOf(0, 4, 7, 10)),
-    DOMINANT_SEVENTH_SUSPENDED_FOURTH("Dominant 7 suspended 4", setOf(0, 5, 7, 10)),
-    DOMINANT_SEVENTH_SHARP_ELEVENTH("Dominant 7 sharp 11", setOf(0, 4, 6, 7, 10)),
-    MAJOR_SEVENTH("Major 7", setOf(0, 4, 7, 11)),
-    MINOR_SEVENTH("Minor 7", setOf(0, 3, 7, 10));
+    MAJOR("Major", "", setOf(0, 4, 7)),
+    MINOR("Minor", "MI", setOf(0, 3, 7)),
+    DIMINISHED("Diminished", "dim", setOf(0, 3, 6)),
+    AUGMENTED("Augmented", "+", setOf(0, 4, 8)),
+    SUSPENDED_SECOND("Suspended 2", "sus2", setOf(0, 2, 7)),
+    SUSPENDED_FOURTH("Suspended 4", "sus", setOf(0, 5, 7)),
+    MAJOR_SIXTH("Major 6", "6", setOf(0, 4, 7, 9)),
+    DOMINANT_SEVENTH("Dominant 7", "7", setOf(0, 4, 7, 10)),
+    DOMINANT_SEVENTH_SUSPENDED_FOURTH("Dominant 7 suspended 4", "7sus", setOf(0, 5, 7, 10)),
+    DOMINANT_SEVENTH_SHARP_ELEVENTH("Dominant 7 sharp 11", "7(#11)", setOf(0, 4, 6, 7, 10)),
+    MAJOR_SEVENTH("Major 7", "MA7", setOf(0, 4, 7, 11)),
+    MINOR_SEVENTH("Minor 7", "MI7", setOf(0, 3, 7, 10));
 }
+
+fun ChordType.symbol(root: PitchClass, accidentalStyle: AccidentalStyle = AccidentalStyle.SHARPS): String =
+    root.displayName(accidentalStyle) + symbolSuffix
 
 fun ScaleType.relatedChordType(): ChordType =
     when (this) {

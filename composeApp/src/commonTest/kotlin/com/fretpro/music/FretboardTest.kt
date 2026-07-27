@@ -54,6 +54,17 @@ class FretboardTest {
     }
 
     @Test
+    fun chordSymbolsFollowNewRealBookNotation() {
+        assertEquals("C", ChordType.MAJOR.symbol(PitchClass.C))
+        assertEquals("CMI", ChordType.MINOR.symbol(PitchClass.C))
+        assertEquals("EbMA7", ChordType.MAJOR_SEVENTH.symbol(PitchClass.D_SHARP, AccidentalStyle.FLATS))
+        assertEquals("CMI7", ChordType.MINOR_SEVENTH.symbol(PitchClass.C))
+        assertEquals("Bb7", ChordType.DOMINANT_SEVENTH.symbol(PitchClass.A_SHARP, AccidentalStyle.FLATS))
+        assertEquals("Bb7sus", ChordType.DOMINANT_SEVENTH_SUSPENDED_FOURTH.symbol(PitchClass.A_SHARP, AccidentalStyle.FLATS))
+        assertEquals("A7(#11)", ChordType.DOMINANT_SEVENTH_SHARP_ELEVENTH.symbol(PitchClass.A))
+    }
+
+    @Test
     fun generatorIncludesFamiliarOpenChordVoicings() {
         val fretboard = Fretboard()
         val cMajor = ChordVoicingGenerator.generate(fretboard, Chord(PitchClass.C, ChordType.MAJOR))

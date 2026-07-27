@@ -79,7 +79,7 @@ class SongProjectTest {
             it.chord.type == ChordType.DOMINANT_SEVENTH_SHARP_ELEVENTH
         })
         assertEquals(
-            listOf("Ebmaj7", "Cm7", "Fm7", "Bb7", "Ebmaj7", "Cm7", "Fm7", "Bb7"),
+            listOf("EbMA7", "CMI7", "FMI7", "Bb7", "EbMA7", "CMI7", "FMI7", "Bb7"),
             project.sections.first { it.title == "A" }.scaleRoadmap.map { it.chordContext },
         )
     }
