@@ -15,7 +15,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -25,7 +24,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fretpro.music.AccidentalStyle
 import com.fretpro.music.Fretboard
-import com.fretpro.music.Scale
+import com.fretpro.music.PitchClass
+import com.fretpro.music.VoicingPosition
 
 private val BoardWood = Color(0xFF25241E)
 private val BoardEdge = Color(0xFF3B3C34)
@@ -37,7 +37,9 @@ private val SingleInlays = setOf(3, 5, 7, 9, 15, 17)
 @Composable
 fun FretboardView(
     fretboard: Fretboard,
-    scale: Scale,
+    root: PitchClass,
+    highlightedNotes: Set<PitchClass>,
+    highlightedPositions: Set<VoicingPosition>? = null,
     showNoteNames: Boolean,
     accidentalStyle: AccidentalStyle = AccidentalStyle.SHARPS,
     modifier: Modifier = Modifier,
@@ -134,7 +136,10 @@ fun FretboardView(
         }
 
         fretboard.stringsHighToLow.forEachIndexed { stringIndex, positions ->
-            positions.filter { scale.contains(it.note) }.forEach { position ->
+            positions.filter { position ->
+                highlightedPositions?.contains(VoicingPosition(stringIndex, position.fret))
+                    ?: (position.note in highlightedNotes)
+            }.forEach { position ->
                 val centerX = if (position.fret == 0) {
                     leftPadding + openWidth / 2
                 } else {
@@ -143,7 +148,7 @@ fun FretboardView(
                 val centerY = numberHeight + stringSpacing * (stringIndex + 0.5f)
                 NoteMarker(
                     label = position.note.displayName(accidentalStyle),
-                    isRoot = position.note == scale.root,
+                    isRoot = position.note == root,
                     showLabel = showNoteNames,
                     size = markerSize,
                     modifier = Modifier.offset(
@@ -155,7 +160,6 @@ fun FretboardView(
         }
     }
 }
-
 @Composable
 private fun NoteMarker(
     label: String,

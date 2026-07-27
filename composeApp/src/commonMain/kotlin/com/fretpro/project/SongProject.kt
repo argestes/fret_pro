@@ -1,14 +1,15 @@
 package com.fretpro.project
 
 import com.fretpro.music.AccidentalStyle
+import com.fretpro.music.ChordType
 import com.fretpro.music.PitchClass
 import com.fretpro.music.ScaleType
 
 /**
- * Immutable shared contracts for the song-project UI.
+ * A song section is an arrangement container, not a single saved harmony.
  *
- * Persistence and sync deliberately live outside these types so they can be
- * reused by desktop, web, and a future save-and-sync client.
+ * Each section can hold one scale context and an ordered chord progression.
+ * Persistence and sync deliberately live outside these immutable UI contracts.
  */
 data class SongProject(
     val id: String,
@@ -19,11 +20,67 @@ data class SongProject(
 data class SongSection(
     val id: String,
     val title: String,
-    val root: PitchClass,
-    val scaleType: ScaleType,
-    val accidentalStyle: AccidentalStyle = AccidentalStyle.SHARPS,
+    val scale: SavedScale? = null,
+    val chords: List<SavedChord> = emptyList(),
+    val scaleRoadmap: List<ScalePassage> = emptyList(),
     val notes: String? = null,
+) {
+    val itemCount: Int
+        get() = (if (scale == null) 0 else 1) + chords.size + scaleRoadmap.size
+}
+
+data class SavedScale(
+    val root: PitchClass,
+    val type: ScaleType,
+    val accidentalStyle: AccidentalStyle = AccidentalStyle.SHARPS,
 )
+
+data class ScalePassage(
+    val chordContext: String,
+    val chord: SavedChord,
+    val scale: SavedScale,
+    val phrase: String? = null,
+)
+
+data class SavedChord(
+    val root: PitchClass,
+    val type: ChordType,
+    val accidentalStyle: AccidentalStyle = AccidentalStyle.SHARPS,
+    val voicingFretsLowToHigh: List<Int?>? = null,
+) {
+    init {
+        require(voicingFretsLowToHigh == null || voicingFretsLowToHigh.size == 6) {
+            "A saved standard-tuning voicing needs six string assignments."
+        }
+    }
+
+    val fingering: String?
+        get() = voicingFretsLowToHigh?.joinToString(" ") { it?.toString() ?: "x" }
+}
 
 fun SongProject.append(section: SongSection): SongProject =
     copy(sections = sections + section)
+
+fun SongProject.updateSection(
+    sectionId: String,
+    transform: (SongSection) -> SongSection,
+): SongProject = copy(
+    sections = sections.map { section ->
+        if (section.id == sectionId) transform(section) else section
+    },
+)
+
+fun SongProject.removeSection(sectionId: String): SongProject =
+    copy(sections = sections.filterNot { it.id == sectionId })
+
+fun SongProject.moveSection(sectionId: String, offset: Int): SongProject {
+    val from = sections.indexOfFirst { it.id == sectionId }
+    if (from == -1) return this
+    val to = (from + offset).coerceIn(sections.indices)
+    if (from == to) return this
+
+    val reordered = sections.toMutableList()
+    val section = reordered.removeAt(from)
+    reordered.add(to, section)
+    return copy(sections = reordered)
+}
