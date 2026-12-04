@@ -34,7 +34,23 @@ data class SavedScale(
     val root: PitchClass,
     val type: ScaleType,
     val accidentalStyle: AccidentalStyle = AccidentalStyle.SHARPS,
-)
+    /** The notes the user turned on or off on the board. Null means the full scale. */
+    val notes: Set<PitchClass>? = null,
+) {
+    /** The name the board shows: "Eb Natural minor (Aeolian)" or "Custom · Eb F Gb Ab B Db". */
+    val label: String
+        get() = notes?.let { customNotesLabel(it, root, accidentalStyle) }
+            ?: "${root.displayName(accidentalStyle)} ${type.displayName}"
+}
+
+/** "Custom · " and the notes in order from [root]. "No notes" for an empty set. */
+fun customNotesLabel(notes: Set<PitchClass>, root: PitchClass, style: AccidentalStyle): String =
+    if (notes.isEmpty()) {
+        "No notes"
+    } else {
+        "Custom · " + notes.sortedBy { (it.semitone - root.semitone).mod(12) }
+            .joinToString(" ") { it.displayName(style) }
+    }
 
 data class ScalePassage(
     val chordContext: String,

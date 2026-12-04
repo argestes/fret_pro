@@ -1,14 +1,18 @@
 package com.fretpro.ui
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,7 +22,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,25 +31,45 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
 import com.fretpro.music.AccidentalStyle
 import com.fretpro.music.Chord
 import com.fretpro.music.ChordType
@@ -57,21 +80,37 @@ import com.fretpro.music.HarmonyKind
 import com.fretpro.music.PitchClass
 import com.fretpro.music.Scale
 import com.fretpro.music.ScaleType
+import com.fretpro.music.ScaleMatch
+import com.fretpro.music.findScales
 import com.fretpro.music.VoicingPosition
 import com.fretpro.music.relatedChordType
 import com.fretpro.music.relatedScaleType
+import com.fretpro.music.scaleMatches
+import com.fretpro.music.withAccidentalSigns
+import com.fretpro.print.NeckPrintJob
+import com.fretpro.print.PrinterSettings
+import com.fretpro.print.canPrintNeck
+import com.fretpro.print.neckPrinterAddress
+import com.fretpro.print.printNeck
+import com.fretpro.print.renderNeckPreview
 import com.fretpro.project.SavedChord
 import com.fretpro.project.SavedScale
+import com.fretpro.project.customNotesLabel
 import com.fretpro.project.ScalePassage
 import com.fretpro.project.SongProject
 import com.fretpro.project.SongSection
 import com.fretpro.project.append
 import com.fretpro.project.blueMoonTestProject
 import com.fretpro.project.moveSection
+import com.fretpro.project.onTheSunnySideProject
 import com.fretpro.project.removeSection
 import com.fretpro.project.updateSection
 import com.fretpro.training.loadTrainingVoicing
 import com.fretpro.training.saveTrainingVoicing
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 private val DefaultRoot = PitchClass.parse("Eb")
 
@@ -94,11 +133,23 @@ fun FretProApp() {
     var showCreateProject by remember { mutableStateOf(false) }
     var showAddSection by remember { mutableStateOf(false) }
     var showScaleRoadmap by remember { mutableStateOf(false) }
+    var showCloseProject by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+    var printerAddress by remember { mutableStateOf(PrinterSettings.loadAddress()) }
+    val appScope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    // One print at a time: two jobs on the same socket mix their raster blocks.
+    val printMutex = remember { Mutex() }
     var sectionToRename by remember { mutableStateOf<SongSection?>(null) }
     var activePassageIndex by remember { mutableStateOf<Int?>(null) }
     var selectedVoicingFrets by remember { mutableStateOf<List<Int?>?>(null) }
     val fretboard = remember { Fretboard() }
     val scale = Scale(root, scaleType)
+    // Notes the user picked on the board. Null shows the scale as it is.
+    // A new root or scale type from the pickers sets it back to null.
+    var editedNotes by remember { mutableStateOf<Set<PitchClass>?>(null) }
+    // True when the board shows a found scale under the picked notes.
+    var previewingMatch by remember { mutableStateOf(false) }
     val chord = Chord(root, chordType)
     val chordVoicings = remember(root, chordType) {
         ChordVoicingGenerator.generate(fretboard, chord)
@@ -106,10 +157,25 @@ fun FretProApp() {
     val selectedVoicing = chordVoicings.firstOrNull { it.fretsLowToHigh == selectedVoicingFrets }
         ?: chordVoicings.firstOrNull()
     // Always keep the related scale on the board; a selected voicing draws on top of it.
-    val highlightedNotes = scale.notes
+    val pickedNotes = editedNotes.takeIf { harmonyKind == HarmonyKind.SCALE }
+    val showingMatch = pickedNotes != null && previewingMatch && scale.notes.containsAll(pickedNotes)
+    val highlightedNotes = if (pickedNotes != null && !showingMatch) pickedNotes else scale.notes
+    // A found scale shows the picked notes as markers and its other notes as small rings.
+    val pickedPositions = pickedNotes?.takeIf { showingMatch }?.let { notes ->
+        fretboard.stringsHighToLow.flatMapIndexed { stringIndex, positions ->
+            positions.filter { it.note in notes }.map { VoicingPosition(stringIndex, it.fret) }
+        }.toSet()
+    }
     val highlightedPositions = selectedVoicing?.positions.takeIf { harmonyKind == HarmonyKind.CHORD }
+        ?: pickedPositions
+    val scaleMatches = remember(pickedNotes, root) {
+        pickedNotes?.takeIf { it.size >= MinNotesForScaleSearch }?.let { findScales(it, root) }.orEmpty()
+    }
     val harmonyTypeName = if (harmonyKind == HarmonyKind.SCALE) scaleType.displayName else chordType.displayName
-    val selectionLabel = "${root.displayName(accidentalStyle)} $harmonyTypeName"
+    val selectionLabel = pickedNotes
+        ?.takeIf { !showingMatch }
+        ?.let { customNotesLabel(it, root, accidentalStyle) }
+        ?: "${root.displayName(accidentalStyle)} $harmonyTypeName"
     val activeSection = project?.sections?.firstOrNull { it.id == activeSectionId }
     val trainingRoadmap = project?.sections.orEmpty().flatMap { section ->
         section.scaleRoadmap.mapIndexed { index, passage ->
@@ -119,6 +185,22 @@ fun FretProApp() {
     val activeTrainingStepIndex = trainingRoadmap.indexOfFirst { step ->
         step.section.id == activeSectionId && step.passageIndex == activePassageIndex
     }.takeIf { it >= 0 }
+    val upcomingTrainingStep = activeTrainingStepIndex
+        ?.takeIf { harmonyKind == HarmonyKind.CHORD && trainingRoadmap.size > 1 }
+        ?.let { index -> trainingRoadmap[(index + 1) % trainingRoadmap.size] }
+    val upcomingChord = upcomingTrainingStep?.passage?.chord
+    val upcomingVoicing = remember(upcomingChord, fretboard) {
+        upcomingChord?.let { saved ->
+            val chordModel = Chord(saved.root, saved.type)
+            val options = ChordVoicingGenerator.generate(fretboard, chordModel)
+            val preferred = saved.voicingFretsLowToHigh
+                ?: loadTrainingVoicing(saved.root, saved.type)
+            options.firstOrNull { it.fretsLowToHigh == preferred } ?: options.firstOrNull()
+        }
+    }
+    val upcomingPositions = upcomingVoicing?.positions
+    val upcomingRoot = upcomingChord?.root
+    val upcomingLabel = upcomingTrainingStep?.passage?.chordContext
 
     fun nextSectionId(existingProject: SongProject): String {
         var candidate = 1
@@ -140,6 +222,8 @@ fun FretProApp() {
         scaleType = savedScale.type
         chordType = savedScale.type.relatedChordType()
         accidentalStyle = savedScale.accidentalStyle
+        editedNotes = savedScale.notes
+        previewingMatch = savedScale.notes != null
     }
 
     fun loadChord(savedChord: SavedChord) {
@@ -148,12 +232,16 @@ fun FretProApp() {
         chordType = savedChord.type
         savedChord.type.relatedScaleType()?.let { scaleType = it }
         accidentalStyle = savedChord.accidentalStyle
+        editedNotes = null
+        previewingMatch = false
         selectedVoicingFrets = savedChord.voicingFretsLowToHigh
             ?: loadTrainingVoicing(savedChord.root, savedChord.type)
     }
 
     fun updateRoot(newRoot: PitchClass) {
         root = newRoot
+        editedNotes = null
+        previewingMatch = false
         if (harmonyKind == HarmonyKind.CHORD) {
             selectedVoicingFrets = loadTrainingVoicing(newRoot, chordType)
         }
@@ -196,6 +284,7 @@ fun FretProApp() {
                         root = root,
                         type = scaleType,
                         accidentalStyle = accidentalStyle,
+                        notes = editedNotes,
                     ),
                 )
             } else {
@@ -228,13 +317,42 @@ fun FretProApp() {
 
     fun updateScaleType(type: ScaleType) {
         scaleType = type
+        editedNotes = null
+        previewingMatch = false
         chordType = type.relatedChordType()
     }
 
     fun updateChordType(type: ChordType) {
         chordType = type
         type.relatedScaleType()?.let { scaleType = it }
+        editedNotes = null
+        previewingMatch = false
         selectedVoicingFrets = loadTrainingVoicing(root, type)
+    }
+
+    /** A tap removes the note from the picked notes, or adds it. No other note changes. */
+    fun toggleNote(note: PitchClass) {
+        // Read the state now, not the values from the last composition: a tap handler
+        // can outlive that composition and hold an old note set.
+        val current = editedNotes ?: Scale(root, scaleType).notes
+        val notes = if (note in current) current - note else current + note
+        editedNotes = notes
+        // A note outside the shown scale ends the preview: the scale no longer fits.
+        if (!Scale(root, scaleType).notes.containsAll(notes)) previewingMatch = false
+    }
+
+    /** Shows a found scale under the picked notes. The picked notes stay. */
+    fun showMatch(match: Scale) {
+        root = match.root
+        scaleType = match.type
+        chordType = match.type.relatedChordType()
+        previewingMatch = true
+    }
+
+    /** Empties the board, so the user can pick notes from nothing. */
+    fun clearNotes() {
+        editedNotes = emptySet()
+        previewingMatch = false
     }
 
     fun selectTrainingVoicing(voicing: ChordVoicing) {
@@ -271,8 +389,48 @@ fun FretProApp() {
         project = project?.moveSection(sectionId, offset)
     }
 
-    fun loadBlueMoonTestCase() {
-        val testProject = blueMoonTestProject()
+    // Printing runs in the background. The dialog is already closed, and a snackbar shows the result.
+    fun startPrint(job: NeckPrintJob) {
+        val address = printerAddress
+        appScope.launch {
+            val progress = launch {
+                snackbarHostState.showSnackbar(
+                    withAccidentalSigns("Printing ${job.title}…"),
+                    duration = SnackbarDuration.Indefinite,
+                )
+            }
+            val result = printMutex.withLock { printNeck(job, address) }
+            progress.cancel()
+            if (result.isSuccess) {
+                snackbarHostState.showSnackbar(withAccidentalSigns("Printed ${job.title}"))
+            } else {
+                val reason = result.exceptionOrNull()?.message?.let { ": $it" } ?: ""
+                val choice = snackbarHostState.showSnackbar(
+                    "Cannot print at $address$reason",
+                    actionLabel = "Settings",
+                    duration = SnackbarDuration.Long,
+                )
+                if (choice == SnackbarResult.ActionPerformed) showSettings = true
+            }
+        }
+    }
+
+    fun closeProject() {
+        project = null
+        activeSectionId = null
+        activePassageIndex = null
+        showScaleRoadmap = false
+        showCloseProject = false
+    }
+
+    // Built-in songs reload from the start screen, so they close at once.
+    // A song the user built is only in memory, so ask first.
+    fun requestCloseProject() {
+        val current = project ?: return
+        if (current.id in BuiltInSongIds) closeProject() else showCloseProject = true
+    }
+
+    fun loadSong(testProject: SongProject) {
         project = testProject
         testProject.sections.firstOrNull()?.let { section ->
             selectRoadmapPassage(section, 0, HarmonyKind.CHORD)
@@ -281,7 +439,11 @@ fun FretProApp() {
     }
 
     FretProTheme {
-        Surface(Modifier.fillMaxSize()) {
+        Scaffold(
+            topBar = { FretProTopBar(onOpenSettings = { showSettings = true }) },
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+        ) { scaffoldPadding ->
+        Surface(Modifier.fillMaxSize().padding(scaffoldPadding)) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val isCompact = maxWidth < 900.dp
                 val isPhone = maxWidth < 600.dp
@@ -297,7 +459,6 @@ fun FretProApp() {
                             ),
                         verticalArrangement = Arrangement.spacedBy(if (isPhone) 12.dp else 16.dp),
                     ) {
-                        Header(compact = isPhone)
                         if (showScaleRoadmap && project != null) {
                             ScaleRoadmapPanel(
                                 project = requireNotNull(project),
@@ -310,51 +471,78 @@ fun FretProApp() {
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         } else {
-                            ControlBar(
-                                root = root,
-                                harmonyKind = harmonyKind,
-                                scaleType = scaleType,
-                                chordType = chordType,
-                                accidentalStyle = accidentalStyle,
-                                showNoteNames = showNoteNames,
-                                onRootChange = ::updateRoot,
-                                onHarmonyKindChange = ::updateHarmonyKind,
-                                onScaleTypeChange = ::updateScaleType,
-                                onChordTypeChange = ::updateChordType,
-                                onShowNoteNamesChange = { showNoteNames = it },
-                                compact = true,
-                            )
+                            // A hidden roadmap leaves a thin bar here, so the user can show it again.
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                if (project?.sections?.any { it.scaleRoadmap.isNotEmpty() } == true) {
+                                    HiddenRoadmapBar(
+                                        title = requireNotNull(project).title,
+                                        onShow = { showScaleRoadmap = true },
+                                    )
+                                }
+                                ControlBar(
+                                    root = root,
+                                    harmonyKind = harmonyKind,
+                                    scaleType = scaleType,
+                                    chordType = chordType,
+                                    accidentalStyle = accidentalStyle,
+                                    showNoteNames = showNoteNames,
+                                    onRootChange = ::updateRoot,
+                                    onHarmonyKindChange = ::updateHarmonyKind,
+                                    onScaleTypeChange = ::updateScaleType,
+                                    onChordTypeChange = ::updateChordType,
+                                    onShowNoteNamesChange = { showNoteNames = it },
+                                    compact = true,
+                                )
+                            }
                         }
                         FretboardPanel(
                             fretboard = fretboard,
                             root = root,
                             highlightedNotes = highlightedNotes,
                             highlightedPositions = highlightedPositions,
+                            upcomingRoot = upcomingRoot,
+                            upcomingPositions = upcomingPositions,
+                            upcomingLabel = upcomingLabel,
                             selectionLabel = selectionLabel,
                             harmonyKind = harmonyKind,
                             chordVoicings = chordVoicings,
                             selectedVoicing = selectedVoicing,
                             onVoicingSelected = ::selectTrainingVoicing,
-                            trainingRoadmap = trainingRoadmap,
-                            activeTrainingStepIndex = activeTrainingStepIndex,
-                            onTrainingStepSelected = { index ->
-                                trainingRoadmap.getOrNull(index)?.let { step ->
-                                    selectRoadmapPassage(step.section, step.passageIndex, harmonyKind)
-                                }
-                            },
+                            onNoteClick = ::toggleNote.takeIf { harmonyKind == HarmonyKind.SCALE },
+                            scaleFinder = pickedNotes?.let { ScaleFinderState(it, scaleMatches, scale.takeIf { showingMatch }) },
+                            onMatchSelected = ::showMatch,
+                            onClearNotes = ::clearNotes.takeIf { harmonyKind == HarmonyKind.SCALE },
                             showNoteNames = showNoteNames,
                             accidentalStyle = accidentalStyle,
                             targetSectionTitle = activeSection?.title,
                             onAddToProject = ::addCurrentHarmony,
+                            printerAddress = printerAddress,
+                            onPrint = ::startPrint,
                             compact = true,
                             phone = isPhone,
                             modifier = Modifier.fillMaxWidth(),
                         )
+                        if (
+                            harmonyKind == HarmonyKind.CHORD &&
+                            activeTrainingStepIndex != null &&
+                            activeTrainingStepIndex in trainingRoadmap.indices
+                        ) {
+                            RoadmapTrainingNavigator(
+                                steps = trainingRoadmap,
+                                activeIndex = activeTrainingStepIndex,
+                                onSelected = { index ->
+                                    trainingRoadmap.getOrNull(index)?.let { step ->
+                                        selectRoadmapPassage(step.section, step.passageIndex, harmonyKind)
+                                    }
+                                },
+                            )
+                        }
                         ProjectRail(
                             project = project,
                             activeSectionId = activeSectionId,
                             onCreateProject = { showCreateProject = true },
-                            onLoadTestCase = ::loadBlueMoonTestCase,
+                            onLoadTestCase = { loadSong(blueMoonTestProject()) },
+                            onLoadSunnySide = { loadSong(onTheSunnySideProject()) },
                             onShowScaleRoadmap = { showScaleRoadmap = true },
                             onSectionSelected = ::selectSection,
                             onScaleSelected = ::loadScale,
@@ -363,6 +551,7 @@ fun FretProApp() {
                             onRenameSection = { sectionToRename = it },
                             onDeleteSection = ::deleteSection,
                             onMoveSection = ::moveSection,
+                            onCloseProject = ::requestCloseProject,
                             compact = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -373,7 +562,6 @@ fun FretProApp() {
                         modifier = Modifier.fillMaxSize().padding(horizontal = 30.dp, vertical = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(20.dp),
                     ) {
-                        Header()
                         Row(
                             modifier = Modifier.fillMaxSize(),
                             horizontalArrangement = Arrangement.spacedBy(20.dp),
@@ -382,7 +570,8 @@ fun FretProApp() {
                                 project = project,
                                 activeSectionId = activeSectionId,
                                 onCreateProject = { showCreateProject = true },
-                                onLoadTestCase = ::loadBlueMoonTestCase,
+                                onLoadTestCase = { loadSong(blueMoonTestProject()) },
+                                onLoadSunnySide = { loadSong(onTheSunnySideProject()) },
                                 onShowScaleRoadmap = { showScaleRoadmap = true },
                                 onSectionSelected = ::selectSection,
                                 onScaleSelected = ::loadScale,
@@ -391,67 +580,143 @@ fun FretProApp() {
                                 onRenameSection = { sectionToRename = it },
                                 onDeleteSection = ::deleteSection,
                                 onMoveSection = ::moveSection,
+                                onCloseProject = ::requestCloseProject,
                                 modifier = Modifier.width(270.dp).fillMaxHeight(),
                             )
-                            Column(
-                                modifier = Modifier.weight(1f).fillMaxHeight(),
-                                verticalArrangement = Arrangement.spacedBy(16.dp),
-                            ) {
-                                if (showScaleRoadmap && project != null) {
-                                    ScaleRoadmapPanel(
-                                        project = requireNotNull(project),
-                                        activeSectionId = activeSectionId,
-                                        activePassageIndex = activePassageIndex,
-                                        harmonyKind = harmonyKind,
-                                        onPassageSelected = ::selectRoadmapPassage,
-                                        onHide = { showScaleRoadmap = false },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                } else {
-                                    ControlBar(
-                                        root = root,
-                                        harmonyKind = harmonyKind,
-                                        scaleType = scaleType,
-                                        chordType = chordType,
-                                        accidentalStyle = accidentalStyle,
-                                        showNoteNames = showNoteNames,
-                                        onRootChange = ::updateRoot,
-                                        onHarmonyKindChange = ::updateHarmonyKind,
-                                        onScaleTypeChange = ::updateScaleType,
-                                        onChordTypeChange = ::updateChordType,
-                                        onShowNoteNamesChange = { showNoteNames = it },
-                                    )
-                                }
-                                FretboardPanel(
-                                    fretboard = fretboard,
-                                    root = root,
-                                    highlightedNotes = highlightedNotes,
-                                    highlightedPositions = highlightedPositions,
-                                    selectionLabel = selectionLabel,
-                                    harmonyKind = harmonyKind,
-                                    chordVoicings = chordVoicings,
-                                    selectedVoicing = selectedVoicing,
-                                    onVoicingSelected = ::selectTrainingVoicing,
-                                    trainingRoadmap = trainingRoadmap,
-                                    activeTrainingStepIndex = activeTrainingStepIndex,
-                                    onTrainingStepSelected = { index ->
-                                        trainingRoadmap.getOrNull(index)?.let { step ->
-                                            selectRoadmapPassage(step.section, step.passageIndex, harmonyKind)
-                                        }
-                                    },
-                                    showNoteNames = showNoteNames,
-                                    accidentalStyle = accidentalStyle,
-                                    targetSectionTitle = activeSection?.title,
-                                    onAddToProject = ::addCurrentHarmony,
-                                    modifier = Modifier.fillMaxWidth().weight(1f),
+                            // The board fills the free height, but never goes below
+                            // MinBoardPanelHeight. When the window is too short, the column scrolls.
+                            BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
+                                val density = LocalDensity.current
+                                val columnHeight = maxHeight
+                                var topPanelHeight by remember { mutableStateOf(0.dp) }
+                                var navigatorHeight by remember { mutableStateOf(0.dp) }
+                                val showNavigator = harmonyKind == HarmonyKind.CHORD &&
+                                    activeTrainingStepIndex != null &&
+                                    activeTrainingStepIndex in trainingRoadmap.indices
+                                val gaps = if (showNavigator) 32.dp else 16.dp
+                                val boardPanelHeight = maxOf(
+                                    MinBoardPanelHeight,
+                                    columnHeight - topPanelHeight - (if (showNavigator) navigatorHeight else 0.dp) - gaps,
                                 )
+                                Column(
+                                    modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                                ) {
+                                    Box(
+                                        Modifier.fillMaxWidth().onSizeChanged {
+                                            topPanelHeight = with(density) { it.height.toDp() }
+                                        },
+                                    ) {
+                                        if (showScaleRoadmap && project != null) {
+                                            ScaleRoadmapPanel(
+                                                project = requireNotNull(project),
+                                                activeSectionId = activeSectionId,
+                                                activePassageIndex = activePassageIndex,
+                                                harmonyKind = harmonyKind,
+                                                onPassageSelected = ::selectRoadmapPassage,
+                                                onHide = { showScaleRoadmap = false },
+                                                modifier = Modifier.fillMaxWidth(),
+                                            )
+                                        } else {
+                                            // A hidden roadmap leaves a thin bar here, so the user can show it again.
+                                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                if (project?.sections?.any { it.scaleRoadmap.isNotEmpty() } == true) {
+                                                    HiddenRoadmapBar(
+                                                        title = requireNotNull(project).title,
+                                                        onShow = { showScaleRoadmap = true },
+                                                    )
+                                                }
+                                                ControlBar(
+                                                    root = root,
+                                                    harmonyKind = harmonyKind,
+                                                    scaleType = scaleType,
+                                                    chordType = chordType,
+                                                    accidentalStyle = accidentalStyle,
+                                                    showNoteNames = showNoteNames,
+                                                    onRootChange = ::updateRoot,
+                                                    onHarmonyKindChange = ::updateHarmonyKind,
+                                                    onScaleTypeChange = ::updateScaleType,
+                                                    onChordTypeChange = ::updateChordType,
+                                                    onShowNoteNamesChange = { showNoteNames = it },
+                                                )
+                                            }
+                                        }
+                                    }
+                                    FretboardPanel(
+                                        fretboard = fretboard,
+                                        root = root,
+                                        highlightedNotes = highlightedNotes,
+                                        highlightedPositions = highlightedPositions,
+                                        upcomingRoot = upcomingRoot,
+                                        upcomingPositions = upcomingPositions,
+                                        upcomingLabel = upcomingLabel,
+                                        selectionLabel = selectionLabel,
+                                        harmonyKind = harmonyKind,
+                                        chordVoicings = chordVoicings,
+                                        selectedVoicing = selectedVoicing,
+                                        onVoicingSelected = ::selectTrainingVoicing,
+                                        onNoteClick = ::toggleNote.takeIf { harmonyKind == HarmonyKind.SCALE },
+                                        scaleFinder = pickedNotes?.let { ScaleFinderState(it, scaleMatches, scale.takeIf { showingMatch }) },
+                                        onMatchSelected = ::showMatch,
+                                        onClearNotes = ::clearNotes.takeIf { harmonyKind == HarmonyKind.SCALE },
+                                        showNoteNames = showNoteNames,
+                                        accidentalStyle = accidentalStyle,
+                                        targetSectionTitle = activeSection?.title,
+                                        onAddToProject = ::addCurrentHarmony,
+                                        printerAddress = printerAddress,
+                                        onPrint = ::startPrint,
+                                        modifier = Modifier.fillMaxWidth().height(boardPanelHeight),
+                                    )
+                                    if (showNavigator) {
+                                        Box(
+                                            Modifier.fillMaxWidth().onSizeChanged {
+                                                navigatorHeight = with(density) { it.height.toDp() }
+                                            },
+                                        ) {
+                                            RoadmapTrainingNavigator(
+                                                steps = trainingRoadmap,
+                                                activeIndex = activeTrainingStepIndex,
+                                                onSelected = { index ->
+                                                    trainingRoadmap.getOrNull(index)?.let { step ->
+                                                        selectRoadmapPassage(step.section, step.passageIndex, harmonyKind)
+                                                    }
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
         }
+        }
 
+        if (showSettings) {
+            SettingsDialog(
+                printerAddress = printerAddress,
+                onSave = { address ->
+                    printerAddress = address.trim()
+                    PrinterSettings.saveAddress(address)
+                    showSettings = false
+                },
+                onDismiss = { showSettings = false },
+            )
+        }
+        if (showCloseProject) {
+            AlertDialog(
+                onDismissRequest = { showCloseProject = false },
+                title = { Text("Close ${project?.title ?: "song"}?") },
+                text = { Text("This song is not saved. Closing it removes its sections and chords.") },
+                confirmButton = {
+                    Button(onClick = ::closeProject) { Text("Close song") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showCloseProject = false }) { Text("Keep it") }
+                },
+            )
+        }
         if (showCreateProject) {
             CreateProjectDialog(
                 selectionLabel = selectionLabel,
@@ -500,37 +765,101 @@ fun FretProApp() {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Header(compact: Boolean = false) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(if (compact) 38.dp else 42.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Lime),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text("F", color = Ink, fontWeight = FontWeight.Black, fontSize = if (compact) 20.sp else 22.sp)
-        }
-        Spacer(Modifier.width(if (compact) 10.dp else 12.dp))
-        Column {
-            Text(
-                "Fret Pro",
-                color = Cream,
-                fontSize = if (compact) 21.sp else 24.sp,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                "Build the song. Follow the changes.",
-                color = Muted,
-                fontSize = if (compact) 11.sp else 13.sp,
-            )
+private fun FretProTopBar(onOpenSettings: () -> Unit) {
+    var menuOpen by remember { mutableStateOf(false) }
+    TopAppBar(
+        title = { Text("Fret Pro", fontWeight = FontWeight.SemiBold) },
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = MaterialTheme.colorScheme.surface,
+            titleContentColor = Cream,
+        ),
+        actions = {
+            Box {
+                IconButton(
+                    onClick = { menuOpen = true },
+                    modifier = Modifier.semantics { contentDescription = "More options" },
+                ) {
+                    OverflowGlyph(color = Cream, modifier = Modifier.size(20.dp))
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Settings") },
+                        onClick = {
+                            menuOpen = false
+                            onOpenSettings()
+                        },
+                    )
+                }
+            }
+        },
+    )
+}
+
+/** Three vertical dots, the Material overflow icon. */
+@Composable
+private fun OverflowGlyph(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val radius = size.minDimension * 0.1f
+        listOf(0.2f, 0.5f, 0.8f).forEach { y ->
+            drawCircle(color, radius, Offset(size.width / 2, size.height * y))
         }
     }
 }
+
+@Composable
+private fun SettingsDialog(
+    printerAddress: String,
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var address by remember { mutableStateOf(printerAddress) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Settings") },
+        text = {
+            Column {
+                Text("THERMAL PRINTER", color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(8.dp))
+                if (canPrintNeck) {
+                    OutlinedTextField(
+                        value = address,
+                        onValueChange = { address = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Printer address") },
+                        placeholder = { Text(neckPrinterAddress) },
+                        supportingText = { Text("host:port of an 80 mm ESC/POS printer. The port is usually 9100.") },
+                        singleLine = true,
+                    )
+                } else {
+                    Text("Printing works in the desktop app only.", color = Muted, fontSize = 13.sp)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(address) },
+                enabled = !canPrintNeck || address.isNotBlank(),
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
+}
+
+/** The board panel height below which the fretboard looks squashed. */
+private val MinBoardPanelHeight = 430.dp
+
+/** The scale finder row takes the caption line. It is a little taller than the caption text. */
+private val ScaleFinderRowHeight = 26.dp
+
+private val BuiltInSongIds = setOf("blue-moon-test", "on-the-sunny-side-of-the-street")
 
 @Composable
 private fun ProjectRail(
@@ -538,6 +867,7 @@ private fun ProjectRail(
     activeSectionId: String?,
     onCreateProject: () -> Unit,
     onLoadTestCase: () -> Unit,
+    onLoadSunnySide: () -> Unit,
     onShowScaleRoadmap: () -> Unit,
     onSectionSelected: (SongSection) -> Unit,
     onScaleSelected: (SavedScale) -> Unit,
@@ -546,6 +876,7 @@ private fun ProjectRail(
     onRenameSection: (SongSection) -> Unit,
     onDeleteSection: (String) -> Unit,
     onMoveSection: (String, Int) -> Unit,
+    onCloseProject: () -> Unit,
     compact: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
@@ -585,6 +916,13 @@ private fun ProjectRail(
                 ) {
                     Text("Load Blue Moon test case")
                 }
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = onLoadSunnySide,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("On the Sunny Side of the Street")
+                }
                 Spacer(if (compact) Modifier.height(20.dp) else Modifier.weight(1f))
             } else {
                 Row(
@@ -598,6 +936,9 @@ private fun ProjectRail(
                             color = Muted,
                             fontSize = 12.sp,
                         )
+                    }
+                    TextButton(onClick = onCloseProject) {
+                        Text("Close", color = Muted, fontSize = 11.sp)
                     }
                     OutlinedButton(onClick = onAddSection) {
                         Text("+ Section", fontSize = 11.sp)
@@ -721,8 +1062,7 @@ private fun SectionCard(
             Spacer(Modifier.height(10.dp))
             section.scale?.let { savedScale ->
                 HarmonyChip(
-                    label = "Scale · ${savedScale.root.displayName(savedScale.accidentalStyle)} " +
-                        savedScale.type.displayName,
+                    label = "Scale · ${savedScale.label}",
                     highlighted = selected,
                     onClick = { onScaleSelected(savedScale) },
                 )
@@ -824,6 +1164,29 @@ private fun RailAction(
         fontSize = 10.sp,
         fontWeight = FontWeight.Medium,
     )
+}
+
+@Composable
+private fun HiddenRoadmapBar(
+    title: String,
+    onShow: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = Panel,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 18.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(title, color = Cream, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.width(8.dp))
+            Text("Scale roadmap hidden", color = Muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            TextButton(onClick = onShow) { Text("Show", color = Lime) }
+        }
+    }
 }
 
 @Composable
@@ -1034,26 +1397,60 @@ private fun FretboardPanel(
     root: PitchClass,
     highlightedNotes: Set<PitchClass>,
     highlightedPositions: Set<VoicingPosition>?,
+    upcomingRoot: PitchClass? = null,
+    upcomingPositions: Set<VoicingPosition>? = null,
+    upcomingLabel: String? = null,
     selectionLabel: String,
     harmonyKind: HarmonyKind,
     chordVoicings: List<ChordVoicing>,
     selectedVoicing: ChordVoicing?,
     onVoicingSelected: (ChordVoicing) -> Unit,
-    trainingRoadmap: List<TrainingRoadmapStep>,
-    activeTrainingStepIndex: Int?,
-    onTrainingStepSelected: (Int) -> Unit,
+    /** A tap on the board passes the note under it. Null when taps do nothing. */
+    onNoteClick: ((PitchClass) -> Unit)?,
+    /** The picked notes and the scales that hold them. Null when the board shows a plain scale. */
+    scaleFinder: ScaleFinderState?,
+    onMatchSelected: (Scale) -> Unit,
+    /** Empties the board. Null hides the Clear button. */
+    onClearNotes: (() -> Unit)?,
     showNoteNames: Boolean,
     accidentalStyle: AccidentalStyle,
     targetSectionTitle: String?,
     onAddToProject: () -> Unit,
+    printerAddress: String,
+    onPrint: (NeckPrintJob) -> Unit,
     compact: Boolean = false,
     phone: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val compactBoardScrollState = rememberScrollState()
+    var printJob by remember { mutableStateOf<NeckPrintJob?>(null) }
+    val boardCaption = "Standard tuning  ·  ${fretboard.fretCount} frets"
 
     fun selectVoicing(voicing: ChordVoicing) {
         onVoicingSelected(voicing)
+    }
+
+    fun printCurrentNeck() {
+        printJob = NeckPrintJob(
+            title = selectionLabel,
+            fretboard = fretboard,
+            root = root,
+            highlightedNotes = highlightedNotes,
+            highlightedPositions = highlightedPositions,
+            accidentalStyle = accidentalStyle,
+        )
+    }
+
+    printJob?.let { job ->
+        PrintNeckDialog(
+            initialJob = job,
+            printerAddress = printerAddress,
+            onPrint = { finalJob ->
+                printJob = null
+                onPrint(finalJob)
+            },
+            onDismiss = { printJob = null },
+        )
     }
 
     Surface(
@@ -1064,103 +1461,85 @@ private fun FretboardPanel(
     ) {
         Column(Modifier.padding(if (compact) 16.dp else 22.dp)) {
             if (compact) {
-                Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
                         text = selectionLabel,
                         color = Cream,
-                        fontSize = if (phone) 20.sp else 22.sp,
+                        fontSize = if (phone) 18.sp else 20.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    Text("Standard tuning  ·  18 frets", color = Muted, fontSize = 13.sp)
-                }
-                Spacer(Modifier.height(14.dp))
-                Button(
-                    onClick = onAddToProject,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        targetSectionTitle?.let {
-                            "Add ${harmonyKind.displayName.lowercase()} to $it"
-                        } ?: "Start a song & add ${harmonyKind.displayName.lowercase()}",
+                    if (harmonyKind == HarmonyKind.CHORD && chordVoicings.isNotEmpty()) {
+                        Spacer(Modifier.width(10.dp))
+                        VoicingSelector(
+                            voicings = chordVoicings,
+                            selected = selectedVoicing,
+                            onSelected = ::selectVoicing,
+                            modifier = Modifier.weight(1f),
+                        )
+                    } else {
+                        Spacer(Modifier.weight(1f))
+                    }
+                    if (onClearNotes != null) {
+                        TextButton(onClick = onClearNotes) { Text("Clear", color = Muted) }
+                    }
+                    if (canPrintNeck) {
+                        PrintNeckButton(onClick = ::printCurrentNeck)
+                    }
+                    AddHarmonyIconButton(
+                        targetSectionTitle = targetSectionTitle,
+                        harmonyKind = harmonyKind,
+                        onClick = onAddToProject,
                     )
+                }
+                // The scale finder takes the caption line, so it costs the board almost no height.
+                if (scaleFinder != null) {
+                    ScaleFinderRow(scaleFinder, accidentalStyle, onMatchSelected)
+                } else {
+                    Text(boardCaption, color = Muted, fontSize = 13.sp)
                 }
             } else {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column {
-                        Text(
-                            text = selectionLabel,
-                            color = Cream,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text("Standard tuning  ·  18 frets", color = Muted, fontSize = 13.sp)
-                    }
-                    Spacer(Modifier.weight(1f))
-                    if (harmonyKind == HarmonyKind.CHORD && selectedVoicing != null) {
-                        VoicingDropdown(
+                    Text(
+                        text = selectionLabel,
+                        color = Cream,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    if (harmonyKind == HarmonyKind.CHORD && chordVoicings.isNotEmpty()) {
+                        Spacer(Modifier.width(12.dp))
+                        VoicingSelector(
                             voicings = chordVoicings,
                             selected = selectedVoicing,
                             onSelected = ::selectVoicing,
+                            modifier = Modifier.weight(1f),
                         )
-                        Spacer(Modifier.width(8.dp))
+                    } else {
+                        Spacer(Modifier.weight(1f))
                     }
-                    Button(onClick = onAddToProject) {
-                        Text(
-                            targetSectionTitle?.let {
-                                "Add to $it"
-                            } ?: "Start song & add",
-                        )
+                    if (onClearNotes != null) {
+                        TextButton(onClick = onClearNotes) { Text("Clear", color = Muted) }
                     }
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = if (compact) Arrangement.Start else Arrangement.End,
-            ) {
-                LegendDot(isRoot = true)
-                Text("Root", color = Muted, fontSize = 12.sp)
-                Spacer(Modifier.width(16.dp))
-                LegendDot(isRoot = false)
-                Text(
-                    if (harmonyKind == HarmonyKind.CHORD) "Voicing" else "Scale note",
-                    color = Muted,
-                    fontSize = 12.sp,
-                )
-                if (harmonyKind == HarmonyKind.CHORD) {
-                    Spacer(Modifier.width(16.dp))
-                    Box(
-                        modifier = Modifier
-                            .padding(end = 6.dp)
-                            .size(12.dp)
-                            .border(1.5.dp, Color(0xFF8A8E82), CircleShape),
+                    if (canPrintNeck) {
+                        PrintNeckButton(onClick = ::printCurrentNeck)
+                    }
+                    AddHarmonyIconButton(
+                        targetSectionTitle = targetSectionTitle,
+                        harmonyKind = harmonyKind,
+                        onClick = onAddToProject,
                     )
-                    Text("Scale", color = Muted, fontSize = 12.sp)
                 }
-            }
-            if (
-                harmonyKind == HarmonyKind.CHORD &&
-                activeTrainingStepIndex != null &&
-                activeTrainingStepIndex in trainingRoadmap.indices
-            ) {
-                Spacer(Modifier.height(12.dp))
-                RoadmapTrainingNavigator(
-                    steps = trainingRoadmap,
-                    activeIndex = activeTrainingStepIndex,
-                    onSelected = onTrainingStepSelected,
-                )
-            }
-            if (compact && harmonyKind == HarmonyKind.CHORD && chordVoicings.isNotEmpty()) {
-                Spacer(Modifier.height(12.dp))
-                VoicingSelector(
-                    voicings = chordVoicings,
-                    selected = selectedVoicing,
-                    onSelected = ::selectVoicing,
-                )
+                // The scale finder takes the caption line, so it costs the board almost no height.
+                if (scaleFinder != null) {
+                    ScaleFinderRow(scaleFinder, accidentalStyle, onMatchSelected)
+                } else {
+                    Text(boardCaption, color = Muted, fontSize = 13.sp)
+                }
             }
             Spacer(Modifier.height(if (phone) 8.dp else 12.dp))
             if (compact) {
@@ -1177,8 +1556,11 @@ private fun FretboardPanel(
                         root = root,
                         highlightedNotes = highlightedNotes,
                         highlightedPositions = highlightedPositions,
+                        upcomingRoot = upcomingRoot,
+                        upcomingPositions = upcomingPositions,
                         showNoteNames = showNoteNames,
                         accidentalStyle = accidentalStyle,
+                        onNoteClick = onNoteClick,
                         modifier = Modifier.width(if (phone) 960.dp else 1120.dp).fillMaxHeight(),
                     )
                 }
@@ -1188,11 +1570,292 @@ private fun FretboardPanel(
                     root = root,
                     highlightedNotes = highlightedNotes,
                     highlightedPositions = highlightedPositions,
+                    upcomingRoot = upcomingRoot,
+                    upcomingPositions = upcomingPositions,
                     showNoteNames = showNoteNames,
                     accidentalStyle = accidentalStyle,
-                    modifier = Modifier.fillMaxSize(),
+                    onNoteClick = onNoteClick,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
                 )
             }
+            Spacer(Modifier.height(10.dp))
+            FretboardLegend(
+                harmonyKind = harmonyKind,
+                upcomingPositions = upcomingPositions,
+                upcomingLabel = upcomingLabel,
+                compact = compact,
+            )
+        }
+    }
+}
+
+/** Fewer notes fit too many scales to be useful. */
+private const val MinNotesForScaleSearch = 3
+
+/** Most matches the finder shows. */
+private const val MaxScaleMatches = 24
+
+class ScaleFinderState(
+    val picked: Set<PitchClass>,
+    val matches: List<ScaleMatch>,
+    /** The found scale the board shows, or null. */
+    val shown: Scale?,
+)
+
+@Composable
+private fun ScaleFinderRow(
+    finder: ScaleFinderState,
+    accidentalStyle: AccidentalStyle,
+    onMatchSelected: (Scale) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().height(ScaleFinderRowHeight),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = when {
+                finder.picked.size < MinNotesForScaleSearch ->
+                    "Tap at least $MinNotesForScaleSearch notes to find scales"
+                finder.matches.isEmpty() -> "No scale holds all these notes"
+                else -> "Scales:"
+            },
+            color = Muted,
+            fontSize = 13.sp,
+        )
+        if (finder.matches.isNotEmpty()) {
+            Spacer(Modifier.width(8.dp))
+            Row(
+                modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                finder.matches.take(MaxScaleMatches).forEach { match ->
+                    ScaleMatchChip(
+                        match = match,
+                        accidentalStyle = accidentalStyle,
+                        selected = match.scale == finder.shown,
+                        onClick = { onMatchSelected(match.scale) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScaleMatchChip(
+    match: ScaleMatch,
+    accidentalStyle: AccidentalStyle,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val name = "${match.scale.root.displayName(accidentalStyle)} ${match.scale.type.displayName}"
+    val extra = if (match.exact) {
+        "exact"
+    } else {
+        "+ " + match.extraNotes.sortedBy { (it.semitone - match.scale.root.semitone).mod(12) }
+            .joinToString(" ") { it.displayName(accidentalStyle) }
+    }
+    Surface(
+        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick),
+        color = if (selected) LimeDark else Panel,
+        shape = RoundedCornerShape(8.dp),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            if (selected) Lime else MaterialTheme.colorScheme.outline,
+        ),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(name, color = if (selected) Lime else Cream, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.width(4.dp))
+            Text(extra, color = if (match.exact) Lime else Muted, fontSize = 10.sp)
+        }
+    }
+}
+
+@Composable
+private fun PrintNeckButton(onClick: () -> Unit) {
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier.semantics { contentDescription = "Print neck diagram" },
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .border(1.5.dp, Steel, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            PrinterGlyph(color = Cream, modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun PrintNeckDialog(
+    initialJob: NeckPrintJob,
+    printerAddress: String,
+    onPrint: (NeckPrintJob) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var title by remember { mutableStateOf(initialJob.title) }
+    val job = initialJob.copy(title = title.trim())
+    val preview = remember(job) { renderNeckPreview(job) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier.padding(24.dp).widthIn(max = 760.dp),
+        title = { Text("Print neck diagram") },
+        text = {
+            Column {
+                preview?.let { bitmap ->
+                    Image(
+                        bitmap = bitmap,
+                        contentDescription = "Print preview",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(bitmap.width.toFloat() / bitmap.height)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "The neck prints down the 80 mm paper. Turn the paper to read it.",
+                        color = Muted,
+                        fontSize = 12.sp,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                }
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Title") },
+                    singleLine = true,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Printer: $printerAddress  ·  Change it in Settings",
+                    color = Muted,
+                    fontSize = 12.sp,
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onPrint(job) }) {
+                Text("Print")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
+}
+
+@Composable
+private fun PrinterGlyph(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = Stroke(width = w * 0.09f)
+        // Paper in the feed slot.
+        drawRect(color, topLeft = Offset(w * 0.28f, h * 0.08f), size = Size(w * 0.44f, h * 0.26f), style = stroke)
+        // Printer body.
+        drawRoundRect(
+            color,
+            topLeft = Offset(w * 0.08f, h * 0.34f),
+            size = Size(w * 0.84f, h * 0.36f),
+            cornerRadius = CornerRadius(w * 0.08f),
+            style = stroke,
+        )
+        // Paper that comes out.
+        drawRect(color, topLeft = Offset(w * 0.28f, h * 0.56f), size = Size(w * 0.44f, h * 0.36f))
+    }
+}
+
+@Composable
+private fun AddHarmonyIconButton(
+    targetSectionTitle: String?,
+    harmonyKind: HarmonyKind,
+    onClick: () -> Unit,
+) {
+    val label = targetSectionTitle?.let {
+        "Add ${harmonyKind.displayName.lowercase()} to $it"
+    } ?: "Start a song & add ${harmonyKind.displayName.lowercase()}"
+
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier.semantics { contentDescription = label },
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(Lime),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                "+",
+                color = Ink,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                lineHeight = 22.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun FretboardLegend(
+    harmonyKind: HarmonyKind,
+    upcomingPositions: Set<VoicingPosition>?,
+    upcomingLabel: String?,
+    compact: Boolean,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = if (compact) Arrangement.Start else Arrangement.End,
+    ) {
+        LegendDot(isRoot = true)
+        Text("Root", color = Muted, fontSize = 12.sp)
+        Spacer(Modifier.width(16.dp))
+        LegendDot(isRoot = false)
+        Text(
+            if (harmonyKind == HarmonyKind.CHORD) "Voicing" else "Scale note",
+            color = Muted,
+            fontSize = 12.sp,
+        )
+        if (harmonyKind == HarmonyKind.CHORD) {
+            Spacer(Modifier.width(16.dp))
+            Box(
+                modifier = Modifier
+                    .padding(end = 6.dp)
+                    .size(12.dp)
+                    .border(1.5.dp, Color(0xFF8A8E82), CircleShape),
+            )
+            Text("Scale", color = Muted, fontSize = 12.sp)
+        }
+        if (upcomingPositions != null) {
+            Spacer(Modifier.width(16.dp))
+            Box(
+                modifier = Modifier
+                    .padding(end = 6.dp)
+                    .size(11.dp)
+                    .alpha(0.78f)
+                    .clip(CircleShape)
+                    .background(Sky),
+            )
+            Text(
+                upcomingLabel?.let { "Next · $it" } ?: "Next",
+                color = Muted,
+                fontSize = 12.sp,
+            )
         }
     }
 }
@@ -1264,124 +1927,56 @@ private fun RoadmapTrainingNavigator(
 }
 
 @Composable
-private fun VoicingDropdown(
-    voicings: List<ChordVoicing>,
-    selected: ChordVoicing,
-    onSelected: (ChordVoicing) -> Unit,
-) {
-    var expanded by remember { mutableStateOf(false) }
-
-    Box {
-        Button(
-            onClick = { expanded = true },
-            shape = RoundedCornerShape(10.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = PanelRaised,
-                contentColor = Cream,
-            ),
-        ) {
-            Text(selected.fingering, fontSize = 12.sp)
-            Spacer(Modifier.width(8.dp))
-            Text("v", color = Lime, fontSize = 13.sp)
-        }
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-        ) {
-            voicings.forEach { voicing ->
-                DropdownMenuItem(
-                    text = {
-                        Column {
-                            Text(
-                                voicing.positionLabel,
-                                color = Cream,
-                                fontSize = 12.sp,
-                                fontWeight = if (voicing == selected) {
-                                    FontWeight.Bold
-                                } else {
-                                    FontWeight.Medium
-                                },
-                            )
-                            Text(voicing.fingering, color = Muted, fontSize = 10.sp)
-                        }
-                    },
-                    onClick = {
-                        onSelected(voicing)
-                        expanded = false
-                    },
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun VoicingSelector(
     voicings: List<ChordVoicing>,
     selected: ChordVoicing?,
     onSelected: (ChordVoicing) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
+    if (voicings.isEmpty()) return
+
+    val selectedIndex = selected?.let(voicings::indexOf)
+        ?.takeIf { it >= 0 }
+        ?: 0
+    val current = voicings[selectedIndex]
+
+    fun step(delta: Int) {
+        val nextIndex = (selectedIndex + delta).mod(voicings.size)
+        onSelected(voicings[nextIndex])
+    }
+
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier,
         color = PanelRaised,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
     ) {
-        Column(Modifier.padding(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
+        Row(
+            modifier = Modifier.padding(horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(
+                onClick = { step(-1) },
+                enabled = voicings.size > 1,
+                modifier = Modifier.size(36.dp),
             ) {
-                Column {
-                    Text(
-                        "Chord voicings",
-                        color = Cream,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        "Choose a shape; your last choice is saved for training",
-                        color = Muted,
-                        fontSize = 11.sp,
-                    )
-                }
-                Spacer(Modifier.weight(1f))
-                Text("${voicings.size} shapes", color = Steel, fontSize = 11.sp)
+                Text("‹", color = Lime, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             }
-            Spacer(Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Text(
+                current.positionLabel,
+                modifier = Modifier.weight(1f),
+                color = Cream,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                maxLines = 1,
+            )
+            IconButton(
+                onClick = { step(1) },
+                enabled = voicings.size > 1,
+                modifier = Modifier.size(36.dp),
             ) {
-                voicings.forEach { voicing ->
-                    val isSelected = voicing == selected
-                    Button(
-                        onClick = { onSelected(voicing) },
-                        modifier = Modifier.widthIn(min = 116.dp),
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isSelected) Lime else Panel,
-                            contentColor = if (isSelected) Ink else Cream,
-                        ),
-                    ) {
-                        Column(horizontalAlignment = Alignment.Start) {
-                            Text(
-                                if (isSelected) {
-                                    "Saved · ${voicing.positionLabel}"
-                                } else {
-                                    voicing.positionLabel
-                                },
-                                fontSize = 12.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            )
-                            Text(
-                                voicing.fingering,
-                                color = if (isSelected) Ink else Muted,
-                                fontSize = 11.sp,
-                            )
-                        }
-                    }
-                }
+                Text("›", color = Lime, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -1478,6 +2073,9 @@ private fun ControlBar(
                             ChordType.entries.map { HarmonyOption(it.displayName, chordType = it) }
                         },
                         itemLabel = { it.label },
+                        searchable = harmonyKind == HarmonyKind.SCALE,
+                        itemGroup = { it.scaleType?.family.orEmpty() },
+                        matches = { item, query -> item.scaleType?.let { scaleMatches(it, query) } ?: true },
                         onSelected = { option ->
                             option.scaleType?.let(onScaleTypeChange)
                             option.chordType?.let(onChordTypeChange)
@@ -1535,6 +2133,9 @@ private fun ControlBar(
                         ChordType.entries.map { HarmonyOption(it.displayName, chordType = it) }
                     },
                     itemLabel = { it.label },
+                        searchable = harmonyKind == HarmonyKind.SCALE,
+                        itemGroup = { it.scaleType?.family.orEmpty() },
+                        matches = { item, query -> item.scaleType?.let { scaleMatches(it, query) } ?: true },
                     onSelected = { option ->
                         option.scaleType?.let(onScaleTypeChange)
                         option.chordType?.let(onChordTypeChange)
@@ -1652,14 +2253,18 @@ private fun <T> LabeledDropdown(
     onSelected: (T) -> Unit,
     modifier: Modifier = Modifier,
     fillWidth: Boolean = false,
+    searchable: Boolean = false,
+    itemGroup: (T) -> String = { "" },
+    matches: (T, String) -> Boolean = { _, _ -> true },
 ) {
+    var query by remember { mutableStateOf("") }
     var expanded by remember { mutableStateOf(false) }
     Column(modifier) {
         Text(label.uppercase(), color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(4.dp))
         Box {
             Button(
-                onClick = { expanded = true },
+                onClick = { query = ""; expanded = true },
                 modifier = if (fillWidth) Modifier.fillMaxWidth() else Modifier,
                 colors = ButtonDefaults.buttonColors(containerColor = Panel, contentColor = Cream),
             ) {
@@ -1667,8 +2272,40 @@ private fun <T> LabeledDropdown(
                 Spacer(Modifier.width(16.dp))
                 Text("v", color = Lime)
             }
+            if (expanded && searchable) {
+                AlertDialog(
+                    onDismissRequest = { expanded = false },
+                    title = { Text("Select scale") },
+                    text = {
+                        Column {
+                            OutlinedTextField(
+                                value = query,
+                                onValueChange = { query = it },
+                                label = { Text("Search scales or modes") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            val results = values.filter { matches(it, query) }
+                            Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                                if (results.isEmpty()) Text("No matching scales", Modifier.padding(16.dp))
+                                results.groupBy(itemGroup).forEach { (group, items) ->
+                                    Text(group, color = Lime, fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
+                                    items.forEach { item ->
+                                        TextButton(
+                                            onClick = { onSelected(item); expanded = false },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) { Text(itemLabel(item), Modifier.fillMaxWidth()) }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = { TextButton(onClick = { expanded = false }) { Text("Close") } },
+                )
+            }
             DropdownMenu(
-                expanded = expanded,
+                expanded = expanded && !searchable,
                 onDismissRequest = { expanded = false },
                 modifier = Modifier.widthIn(min = 160.dp, max = 240.dp).heightIn(max = 360.dp),
             ) {

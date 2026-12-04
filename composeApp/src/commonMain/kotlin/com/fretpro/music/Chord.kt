@@ -31,22 +31,14 @@ enum class ChordType(
 fun ChordType.symbol(root: PitchClass, accidentalStyle: AccidentalStyle = AccidentalStyle.SHARPS): String =
     root.displayName(accidentalStyle) + symbolSuffix
 
-fun ScaleType.relatedChordType(): ChordType =
-    when (this) {
-        ScaleType.MINOR_PENTATONIC,
-        ScaleType.NATURAL_MINOR,
-        ScaleType.DORIAN,
-        -> ChordType.MINOR
-
-        ScaleType.MAJOR_PENTATONIC,
-        ScaleType.MAJOR,
-        -> ChordType.MAJOR
-
-        ScaleType.MIXOLYDIAN,
-        ScaleType.LYDIAN_DOMINANT,
-        ScaleType.ALTERED,
-        -> ChordType.DOMINANT_SEVENTH
-    }
+fun ScaleType.relatedChordType(): ChordType = when {
+    this == ScaleType.ALTERED -> ChordType.DOMINANT_SEVENTH
+    setOf(0, 3, 6).all { it in intervals } -> ChordType.DIMINISHED
+    setOf(0, 4, 8).all { it in intervals } && 7 !in intervals -> ChordType.AUGMENTED
+    setOf(0, 4, 7, 10).all { it in intervals } -> ChordType.DOMINANT_SEVENTH
+    3 in intervals -> ChordType.MINOR
+    else -> ChordType.MAJOR
+}
 
 fun ChordType.relatedScaleType(): ScaleType? =
     when (this) {

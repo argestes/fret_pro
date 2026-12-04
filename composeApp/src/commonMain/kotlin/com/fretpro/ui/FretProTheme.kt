@@ -14,6 +14,8 @@ val Muted = Color(0xFFA7ADA3)
 val Lime = Color(0xFFB8F45D)
 val LimeDark = Color(0xFF263916)
 val Steel = Color(0xFF7F8B7D)
+val Sky = Color(0xFF7EB6E8)
+val SkyDark = Color(0xFF1C2E3F)
 
 private val FretProColors = darkColorScheme(
     primary = Lime,

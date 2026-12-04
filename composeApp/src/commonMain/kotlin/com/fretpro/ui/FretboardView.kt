@@ -3,6 +3,7 @@ package com.fretpro.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.offset
@@ -11,13 +12,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -26,6 +34,7 @@ import com.fretpro.music.AccidentalStyle
 import com.fretpro.music.Fretboard
 import com.fretpro.music.PitchClass
 import com.fretpro.music.VoicingPosition
+import kotlin.math.ceil
 
 private val BoardWood = Color(0xFF25241E)
 private val BoardEdge = Color(0xFF3B3C34)
@@ -35,14 +44,23 @@ private val InlayColor = Color(0xFF55584F)
 private val ContextRing = Color(0xFF8A8E82)
 private val SingleInlays = setOf(3, 5, 7, 9, 15, 17)
 
+private enum class MarkerTone {
+    CURRENT,
+    UPCOMING,
+}
+
 @Composable
 fun FretboardView(
     fretboard: Fretboard,
     root: PitchClass,
     highlightedNotes: Set<PitchClass>,
     highlightedPositions: Set<VoicingPosition>? = null,
+    upcomingRoot: PitchClass? = null,
+    upcomingPositions: Set<VoicingPosition>? = null,
     showNoteNames: Boolean,
     accidentalStyle: AccidentalStyle = AccidentalStyle.SHARPS,
+    /** Called with the note under a tap anywhere on the board. Null turns taps off. */
+    onNoteClick: ((PitchClass) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     BoxWithConstraints(
@@ -59,9 +77,20 @@ fun FretboardView(
         val boardHeight = maxHeight - numberHeight - bottomPadding
         val stringSpacing = boardHeight / fretboard.stringsHighToLow.size
         val markerSize = minOf(32.dp, stringSpacing * 0.72f, fretWidth * 0.72f)
+        val upcomingSize = minOf(22.dp, markerSize * 0.68f)
         val contextSize = minOf(14.dp, markerSize * 0.42f)
 
-        Canvas(modifier.matchParentSize()) {
+        fun centerFor(stringIndex: Int, fret: Int): Pair<Dp, Dp> {
+            val centerX = if (fret == 0) {
+                leftPadding + openWidth / 2
+            } else {
+                leftPadding + openWidth + fretWidth * (fret - 0.5f)
+            }
+            val centerY = numberHeight + stringSpacing * (stringIndex + 0.5f)
+            return centerX to centerY
+        }
+
+        Canvas(Modifier.matchParentSize()) {
             val left = leftPadding.toPx()
             val boardLeft = (leftPadding + openWidth).toPx()
             val top = numberHeight.toPx()
@@ -137,20 +166,18 @@ fun FretboardView(
             )
         }
 
-        // Scale context first (rings), then voicing markers on top.
+        // Scale context rings under everything.
         fretboard.stringsHighToLow.forEachIndexed { stringIndex, positions ->
             positions.forEach { position ->
-                val voicingKey = VoicingPosition(stringIndex, position.fret)
-                val inVoicing = highlightedPositions?.contains(voicingKey) == true
+                val key = VoicingPosition(stringIndex, position.fret)
+                val coveredByCurrent = highlightedPositions?.contains(key) == true
+                val coveredByUpcoming = upcomingPositions?.contains(key) == true
                 val inContext = position.note in highlightedNotes
-                if (!inContext || inVoicing || highlightedPositions == null) return@forEach
-
-                val centerX = if (position.fret == 0) {
-                    leftPadding + openWidth / 2
-                } else {
-                    leftPadding + openWidth + fretWidth * (position.fret - 0.5f)
+                if (!inContext || coveredByCurrent || coveredByUpcoming || highlightedPositions == null) {
+                    return@forEach
                 }
-                val centerY = numberHeight + stringSpacing * (stringIndex + 0.5f)
+
+                val (centerX, centerY) = centerFor(stringIndex, position.fret)
                 ScaleContextDot(
                     isRoot = position.note == root,
                     size = contextSize,
@@ -162,10 +189,34 @@ fun FretboardView(
             }
         }
 
+        // Upcoming voicing sits under the current shape.
+        if (upcomingPositions != null && upcomingRoot != null) {
+            fretboard.stringsHighToLow.forEachIndexed { stringIndex, positions ->
+                positions.forEach { position ->
+                    val key = VoicingPosition(stringIndex, position.fret)
+                    if (upcomingPositions.contains(key).not()) return@forEach
+                    if (highlightedPositions?.contains(key) == true) return@forEach
+
+                    val (centerX, centerY) = centerFor(stringIndex, position.fret)
+                    NoteMarker(
+                        label = position.note.displayName(accidentalStyle),
+                        isRoot = position.note == upcomingRoot,
+                        showLabel = false,
+                        size = upcomingSize,
+                        tone = MarkerTone.UPCOMING,
+                        modifier = Modifier.offset(
+                            x = centerX - upcomingSize / 2,
+                            y = centerY - upcomingSize / 2,
+                        ),
+                    )
+                }
+            }
+        }
+
         fretboard.stringsHighToLow.forEachIndexed { stringIndex, positions ->
             positions.forEach { position ->
-                val voicingKey = VoicingPosition(stringIndex, position.fret)
-                val inVoicing = highlightedPositions?.contains(voicingKey) == true
+                val key = VoicingPosition(stringIndex, position.fret)
+                val inVoicing = highlightedPositions?.contains(key) == true
                 val inContext = position.note in highlightedNotes
                 val showAsPrimary = when {
                     inVoicing -> true
@@ -174,23 +225,48 @@ fun FretboardView(
                 }
                 if (!showAsPrimary) return@forEach
 
-                val centerX = if (position.fret == 0) {
-                    leftPadding + openWidth / 2
-                } else {
-                    leftPadding + openWidth + fretWidth * (position.fret - 0.5f)
-                }
-                val centerY = numberHeight + stringSpacing * (stringIndex + 0.5f)
+                val (centerX, centerY) = centerFor(stringIndex, position.fret)
                 NoteMarker(
                     label = position.note.displayName(accidentalStyle),
                     isRoot = position.note == root,
                     showLabel = showNoteNames,
                     size = markerSize,
+                    tone = MarkerTone.CURRENT,
                     modifier = Modifier.offset(
                         x = centerX - markerSize / 2,
                         y = centerY - markerSize / 2,
                     ),
                 )
             }
+        }
+
+        // One tap layer on top: it finds the string and the fret under the pointer.
+        if (onNoteClick != null) {
+            val currentOnNoteClick by rememberUpdatedState(onNoteClick)
+            val density = LocalDensity.current
+            val boardLeftPx = with(density) { (leftPadding + openWidth).toPx() }
+            val topPx = with(density) { numberHeight.toPx() }
+            val fretPx = with(density) { fretWidth.toPx() }
+            val stringPx = with(density) { stringSpacing.toPx() }
+            val strings = fretboard.stringsHighToLow
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .pointerHoverIcon(PointerIcon.Hand)
+                    .pointerInput(boardLeftPx, topPx, fretPx, stringPx, strings) {
+                        detectTapGestures { tap ->
+                            val stringIndex = ((tap.y - topPx) / stringPx).toInt()
+                                .coerceIn(0, strings.lastIndex)
+                            val fret = if (tap.x < boardLeftPx) {
+                                0
+                            } else {
+                                ceil((tap.x - boardLeftPx) / fretPx).toInt().coerceIn(1, fretboard.fretCount)
+                            }
+                            strings[stringIndex].firstOrNull { it.fret == fret }
+                                ?.let { currentOnNoteClick(it.note) }
+                        }
+                    },
+            )
         }
     }
 }
@@ -214,18 +290,44 @@ private fun NoteMarker(
     isRoot: Boolean,
     showLabel: Boolean,
     size: Dp,
+    tone: MarkerTone,
     modifier: Modifier = Modifier,
 ) {
-    val fill = if (isRoot) Lime else Color(0xFF3F4940)
-    val edge = if (isRoot) Lime else Steel
-    val text = if (isRoot) Ink else Cream
+    val fill = when {
+        tone == MarkerTone.UPCOMING && isRoot -> Sky.copy(alpha = 0.85f)
+        tone == MarkerTone.UPCOMING -> SkyDark.copy(alpha = 0.9f)
+        isRoot -> Lime
+        else -> Color(0xFF3F4940)
+    }
+    val edge = when {
+        tone == MarkerTone.UPCOMING -> Sky.copy(alpha = 0.9f)
+        isRoot -> Lime
+        else -> Steel
+    }
+    val text = when {
+        tone == MarkerTone.UPCOMING && isRoot -> Ink
+        tone == MarkerTone.UPCOMING -> Cream
+        isRoot -> Ink
+        else -> Cream
+    }
 
     Box(
         modifier = modifier
+            .then(if (tone == MarkerTone.UPCOMING) Modifier.alpha(0.78f) else Modifier)
             .size(size)
             .clip(CircleShape)
             .background(fill)
-            .border(if (isRoot) 2.dp else 1.dp, edge, CircleShape),
+            .border(
+                width = when {
+                    tone == MarkerTone.CURRENT && isRoot -> 3.dp
+                    tone == MarkerTone.CURRENT -> 2.5.dp
+                    tone == MarkerTone.UPCOMING -> 1.5.dp
+                    isRoot -> 2.dp
+                    else -> 1.dp
+                },
+                color = edge,
+                shape = CircleShape,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         if (showLabel) {
