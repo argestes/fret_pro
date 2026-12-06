@@ -11,3 +11,11 @@ Default vocabulary: needs-triage, needs-info, ready-for-agent, ready-for-human, 
 ### Domain docs
 
 Single-context: one `CONTEXT.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+## Branches
+
+`main` is the only long-lived branch. There is no `master`.
+
+- Make each feature branch from `main`.
+- Merge each feature branch back into `main`.
+- Keep one topic on each branch. For example, do not put agent setup commits on a UI branch.
