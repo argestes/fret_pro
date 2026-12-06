@@ -20,6 +20,7 @@ import com.fretpro.project.SongStore
 import com.fretpro.project.TrainingRoadmap
 import com.fretpro.project.blueMoonTestProject
 import com.fretpro.training.VoicingPreferences
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -41,6 +42,14 @@ class FretProAppUiTest {
     private val prefs = InMemoryVoicingPreferences()
 
     private val blueMoonSteps = TrainingRoadmap(blueMoonTestProject()).steps.size
+
+    /** The app autosaves songs. Stop before any composition when the run uses the real home folder. */
+    @BeforeTest
+    fun requireTestHome() {
+        check(System.getProperty("user.home").endsWith("test-home")) {
+            "Run these tests through the Gradle desktopTest task. It gives them their own home folder."
+        }
+    }
 
     /** The test surface has density 1, so its size in pixels is also its size in dp. */
     private fun runAppTest(width: Int = 1280, height: Int = 800, block: suspend ComposeUiTest.() -> Unit) =
@@ -138,8 +147,8 @@ class FretProAppUiTest {
         // The changed example saves as a song after the autosave wait, into the test home folder.
         mainClock.advanceTimeBy(1_000)
         waitForIdle()
-        assertTrue(System.getProperty("user.home").endsWith("test-home"))
-        val entry = SongStore.list().first { it.title == "Blue Moon" }
+        // Only this test changes a song, so exactly one Blue Moon is saved.
+        val entry = SongStore.list().single { it.title == "Blue Moon" }
         val passage = SongStore.load(entry.id)!!.sections.first().scaleRoadmap.first()
         assertEquals(secondVoicing.fretsLowToHigh, passage.chord.voicingFretsLowToHigh)
     }

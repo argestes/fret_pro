@@ -419,11 +419,13 @@ class BoardSessionTest {
     fun aVoicingForAnotherChordDoesNotChangeTheActivePassage() {
         // The board shows the verse C passage, then the user picks another root.
         val session = BoardSession().loadSong(twoChordSong()).selectTrainingStep(2).pickRoot(PitchClass.D)
+        assertEquals(PassageRef("verse", 0), session.activePassage)
         val frets = ChordVoicingGenerator.generate(fretboard, Chord(PitchClass.D, ChordType.MAJOR))[1].fretsLowToHigh
 
         val picked = session.selectVoicing(frets)
 
         assertEquals(session.project, picked.project)
+        assertEquals(session.activePassage, picked.activePassage)
         assertEquals(frets, picked.voicingOverride)
     }
 
