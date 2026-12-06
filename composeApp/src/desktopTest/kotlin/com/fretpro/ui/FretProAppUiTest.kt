@@ -1,8 +1,6 @@
 package com.fretpro.ui
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.size
-import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteractionsProvider
 import androidx.compose.ui.test.assertTextContains
@@ -12,14 +10,19 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.runComposeUiTest
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.v2.runDesktopComposeUiTest
+import com.fretpro.music.Chord
 import com.fretpro.music.ChordType
+import com.fretpro.music.ChordVoicingGenerator
+import com.fretpro.music.Fretboard
 import com.fretpro.music.PitchClass
+import com.fretpro.project.TrainingRoadmap
+import com.fretpro.project.blueMoonTestProject
 import com.fretpro.training.VoicingPreferences
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 private class InMemoryVoicingPreferences : VoicingPreferences {
     val saved = mutableMapOf<Pair<PitchClass, ChordType>, List<Int?>>()
@@ -36,8 +39,16 @@ private class InMemoryVoicingPreferences : VoicingPreferences {
 class FretProAppUiTest {
     private val prefs = InMemoryVoicingPreferences()
 
-    private fun SemanticsNodeInteractionsProvider.navigatorShows(text: String) =
-        onNodeWithText("Training progression", substring = true).assertTextContains(text, substring = true)
+    private val blueMoonSteps = TrainingRoadmap(blueMoonTestProject()).steps.size
+
+    /** The test surface has density 1, so its size in pixels is also its size in dp. */
+    private fun runAppTest(width: Int = 1280, height: Int = 800, block: suspend ComposeUiTest.() -> Unit) =
+        runDesktopComposeUiTest(width = width, height = height, testTimeout = 60.seconds, block = block)
+
+    // The leading space and the total keep "1 of" from matching "11 of" or "21 of".
+    private fun SemanticsNodeInteractionsProvider.navigatorShowsStep(step: Int) =
+        onNodeWithText("Training progression", substring = true)
+            .assertTextContains(" $step of $blueMoonSteps", substring = true)
 
     /** Scrolls to the button first when it sits in a scrolling column, as in the compact layout. */
     private fun SemanticsNodeInteractionsProvider.clickButton(label: String, substring: Boolean = true) {
@@ -47,44 +58,44 @@ class FretProAppUiTest {
     }
 
     @Test
-    fun theBoardStartsOnTheDefaultScale() = runComposeUiTest {
-        setContent { Box(Modifier.size(1280.dp, 800.dp)) { FretProApp(voicingPreferences = prefs) } }
+    fun theBoardStartsOnTheDefaultScale() = runAppTest {
+        setContent { FretProApp(voicingPreferences = prefs) }
 
         onNodeWithText("Eb Natural minor", substring = true, useUnmergedTree = true).assertExists()
     }
 
     @Test
-    fun blueMoonOpensTheNavigatorAndNextMovesOneStep() = runComposeUiTest {
-        setContent { Box(Modifier.size(1280.dp, 800.dp)) { FretProApp(voicingPreferences = prefs) } }
+    fun blueMoonOpensTheNavigatorAndNextMovesOneStep() = runAppTest {
+        setContent { FretProApp(voicingPreferences = prefs) }
 
         clickButton("Load Blue Moon test case")
-        navigatorShows("1 of")
+        navigatorShowsStep(1)
 
         clickButton("Next ·")
-        navigatorShows("2 of")
+        navigatorShowsStep(2)
 
         clickButton("Previous ·")
-        navigatorShows("1 of")
+        navigatorShowsStep(1)
     }
 
     @Test
-    fun scaleModeHidesTheNavigator() = runComposeUiTest {
-        setContent { Box(Modifier.size(1280.dp, 800.dp)) { FretProApp(voicingPreferences = prefs) } }
+    fun scaleModeHidesTheNavigator() = runAppTest {
+        setContent { FretProApp(voicingPreferences = prefs) }
 
         clickButton("Load Blue Moon test case")
-        navigatorShows("1 of")
+        navigatorShowsStep(1)
 
         // The roadmap panel switches the active passage between its scale and its chord.
         clickButton("Playable scales", substring = false)
         onNodeWithText("Training progression", substring = true).assertDoesNotExist()
 
         clickButton("Chord voicings", substring = false)
-        navigatorShows("1 of")
+        navigatorShowsStep(1)
     }
 
     @Test
-    fun addingWithoutASongOpensTheStartDialog() = runComposeUiTest {
-        setContent { Box(Modifier.size(1280.dp, 800.dp)) { FretProApp(voicingPreferences = prefs) } }
+    fun addingWithoutASongOpensTheStartDialog() = runAppTest {
+        setContent { FretProApp(voicingPreferences = prefs) }
 
         onNodeWithContentDescription("Start a song & add scale").performClick()
 
@@ -92,26 +103,27 @@ class FretProAppUiTest {
     }
 
     @Test
-    fun aNewVoicingPickIsSavedAsThePreference() = runComposeUiTest {
-        setContent { Box(Modifier.size(1280.dp, 800.dp)) { FretProApp(voicingPreferences = prefs) } }
+    fun aNewVoicingPickIsSavedAsThePreference() = runAppTest {
+        setContent { FretProApp(voicingPreferences = prefs) }
 
         clickButton("Load Blue Moon test case")
-        // The first passage is Bb7, shown with its first voicing.
+        assertTrue(prefs.saved.isEmpty())
+        // The first passage is Bb7, shown with its first voicing. The arrow moves to the second.
         clickButton("›", substring = false)
 
-        val saved = prefs.saved[PitchClass.parse("Bb") to ChordType.DOMINANT_SEVENTH]
-        assertNotNull(saved)
-        assertEquals(6, saved.size)
+        val bb7 = Chord(PitchClass.parse("Bb"), ChordType.DOMINANT_SEVENTH)
+        val secondVoicing = ChordVoicingGenerator.generate(Fretboard(), bb7)[1]
+        assertEquals(secondVoicing.fretsLowToHigh, prefs.saved[bb7.root to bb7.type])
     }
 
     @Test
-    fun theCompactLayoutAlsoStepsThroughTheSong() = runComposeUiTest {
-        setContent { Box(Modifier.size(700.dp, 1600.dp)) { FretProApp(voicingPreferences = prefs) } }
+    fun theCompactLayoutAlsoStepsThroughTheSong() = runAppTest(width = 700, height = 1000) {
+        setContent { FretProApp(voicingPreferences = prefs) }
 
         clickButton("Load Blue Moon test case")
-        navigatorShows("1 of")
+        navigatorShowsStep(1)
 
         clickButton("Next ·")
-        navigatorShows("2 of")
+        navigatorShowsStep(2)
     }
 }
