@@ -12,6 +12,7 @@ import com.fretpro.project.SavedChord
 import com.fretpro.project.SavedScale
 import com.fretpro.project.SongProject
 import com.fretpro.project.SongSection
+import com.fretpro.project.TrainingRoadmap
 import com.fretpro.project.append
 import com.fretpro.project.moveSection
 import com.fretpro.project.removeSection
@@ -147,6 +148,12 @@ data class BoardSession(
             HarmonyKind.SCALE -> selected.loadScale(passage.scale)
             HarmonyKind.CHORD -> selected.loadChord(passage.chord)
         }
+    }
+
+    /** Shows one step of the training roadmap in the current mode. An index with no step changes nothing. */
+    fun selectTrainingStep(index: Int): BoardSession {
+        val step = TrainingRoadmap(project).steps.getOrNull(index) ?: return this
+        return selectPassage(step.section, step.passageIndex, harmonyKind)
     }
 
     // Song editing

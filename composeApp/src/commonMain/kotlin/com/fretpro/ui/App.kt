@@ -50,11 +50,6 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import com.fretpro.board.AddHarmonyResult
-import com.fretpro.board.BoardSession
-import com.fretpro.board.MinNotesForScaleSearch
-import com.fretpro.board.view
-import com.fretpro.training.PlatformVoicingPreferences
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -75,6 +70,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
+import com.fretpro.board.AddHarmonyResult
+import com.fretpro.board.BoardSession
+import com.fretpro.board.MinNotesForScaleSearch
+import com.fretpro.board.view
 import com.fretpro.music.AccidentalStyle
 import com.fretpro.music.Chord
 import com.fretpro.music.ChordType
@@ -101,14 +100,12 @@ import com.fretpro.project.SongProject
 import com.fretpro.project.SongSection
 import com.fretpro.project.TrainingRoadmap
 import com.fretpro.project.blueMoonTestProject
-import com.fretpro.project.moveSection
 import com.fretpro.project.onTheSunnySideProject
+import com.fretpro.training.PlatformVoicingPreferences
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-
-private val DefaultRoot = PitchClass.parse("Eb")
 
 @Composable
 fun FretProApp() {
@@ -150,14 +147,16 @@ fun FretProApp() {
     fun selectSection(section: SongSection) = update { it.selectSection(section) }
     fun selectRoadmapPassage(section: SongSection, passageIndex: Int, kind: HarmonyKind) =
         update { it.selectPassage(section, passageIndex, kind) }
+    fun selectTrainingStep(index: Int) = update { it.selectTrainingStep(index) }
     fun addSection(title: String) = update { it.addSection(title) }
     fun renameSection(sectionId: String, title: String) = update { it.renameSection(sectionId, title) }
     fun deleteSection(sectionId: String) = update { it.deleteSection(sectionId) }
     fun moveSection(sectionId: String, offset: Int) = update { it.moveSection(sectionId, offset) }
 
     fun selectTrainingVoicing(voicing: ChordVoicing) {
-        update { it.selectVoicing(voicing.fretsLowToHigh) }
+        // Save first, so the next view reads the new preference.
         voicingPreferences.save(session.root, session.chordType, voicing.fretsLowToHigh)
+        update { it.selectVoicing(voicing.fretsLowToHigh) }
     }
 
     fun addCurrentHarmony() {
@@ -300,11 +299,7 @@ fun FretProApp() {
                             RoadmapTrainingNavigator(
                                 roadmap = trainingRoadmap,
                                 activeIndex = trainingStepIndex,
-                                onSelected = { index ->
-                                    trainingRoadmap.steps.getOrNull(index)?.let { step ->
-                                        selectRoadmapPassage(step.section, step.passageIndex, session.harmonyKind)
-                                    }
-                                },
+                                onSelected = ::selectTrainingStep,
                             )
                         }
                         ProjectRail(
@@ -444,11 +439,7 @@ fun FretProApp() {
                                             RoadmapTrainingNavigator(
                                                 roadmap = trainingRoadmap,
                                                 activeIndex = trainingStepIndex,
-                                                onSelected = { index ->
-                                                    trainingRoadmap.steps.getOrNull(index)?.let { step ->
-                                                        selectRoadmapPassage(step.section, step.passageIndex, session.harmonyKind)
-                                                    }
-                                                },
+                                                onSelected = ::selectTrainingStep,
                                             )
                                         }
                                     }
