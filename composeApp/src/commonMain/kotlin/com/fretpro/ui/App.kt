@@ -396,6 +396,11 @@ fun FretProApp() {
     fun deleteSection(sectionId: String) {
         val updated = project?.removeSection(sectionId) ?: return
         project = updated
+        // A new section can reuse the id, so the board passage must not point at the removed section.
+        if (activePassageSectionId == sectionId) {
+            activePassageSectionId = null
+            activePassageIndex = null
+        }
         if (activeSectionId == sectionId) {
             val replacement = updated.sections.firstOrNull()
             activeSectionId = replacement?.id
