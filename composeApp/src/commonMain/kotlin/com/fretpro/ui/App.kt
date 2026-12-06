@@ -45,7 +45,6 @@ import com.fretpro.music.HarmonyKind
 import com.fretpro.music.PitchClass
 import com.fretpro.music.Scale
 import com.fretpro.music.ScaleType
-import com.fretpro.music.scaleMatches
 import com.fretpro.music.withAccidentalSigns
 import com.fretpro.board.AddHarmonyResult
 import com.fretpro.board.BoardSession
@@ -60,11 +59,8 @@ import com.fretpro.project.SavedSongEntry
 import com.fretpro.project.SongProject
 import com.fretpro.project.SongStore
 import com.fretpro.project.chordsAsPassages
-import com.fretpro.project.removePassage
-import com.fretpro.project.addPassage
 import com.fretpro.project.SongSection
 import com.fretpro.project.blueMoonTestProject
-import com.fretpro.project.moveSection
 import com.fretpro.project.onTheSunnySideProject
 import kotlin.random.Random
 import androidx.compose.runtime.LaunchedEffect
@@ -135,8 +131,11 @@ fun FretProApp(voicingPreferences: VoicingPreferences = PlatformVoicingPreferenc
 
     fun removePassage(section: SongSection, index: Int) = update { it.removePassage(section.id, index) }
 
+    // The voicing the board shows now. A tap can come before the next composition, so do not use view.
+    fun shownVoicing(): List<Int?>? = session.view(fretboard, voicingPreferences).selectedVoicing?.fretsLowToHigh
+
     fun addCurrentHarmony() {
-        when (val result = session.addCurrentHarmony(view.selectedVoicing?.fretsLowToHigh)) {
+        when (val result = session.addCurrentHarmony(shownVoicing())) {
             AddHarmonyResult.NeedsProject -> showCreateProject = true
             AddHarmonyResult.NeedsSection -> showAddSection = true
             is AddHarmonyResult.Added -> session = result.session
@@ -613,7 +612,7 @@ fun FretProApp(voicingPreferences: VoicingPreferences = PlatformVoicingPreferenc
                 onDismiss = { showCreateProject = false },
                 onCreate = { projectTitle, sectionTitle ->
                     update {
-                        it.startProject(newSongId(), projectTitle, sectionTitle, view.selectedVoicing?.fretsLowToHigh)
+                        it.startProject(newSongId(), projectTitle, sectionTitle, shownVoicing())
                     }
                     // A new song has no saved version yet, so the autosave saves it at once.
                     baselineProject = null

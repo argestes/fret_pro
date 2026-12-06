@@ -414,4 +414,38 @@ class BoardSessionTest {
         assertNull(deleted.activePassage)
         assertEquals("intro", deleted.activeSectionId)
     }
+
+    @Test
+    fun aVoicingForAnotherChordDoesNotChangeTheActivePassage() {
+        // The board shows the verse C passage, then the user picks another root.
+        val session = BoardSession().loadSong(twoChordSong()).selectTrainingStep(2).pickRoot(PitchClass.D)
+        val frets = ChordVoicingGenerator.generate(fretboard, Chord(PitchClass.D, ChordType.MAJOR))[1].fretsLowToHigh
+
+        val picked = session.selectVoicing(frets)
+
+        assertEquals(session.project, picked.project)
+        assertEquals(frets, picked.voicingOverride)
+    }
+
+    @Test
+    fun deletingTheLastSectionClearsTheTargetAndThePassage() {
+        val song = SongProject("song", "Song", listOf(twoChordSong().sections[0]))
+        val session = BoardSession().loadSong(song)
+
+        val deleted = session.deleteSection("intro")
+
+        assertTrue(deleted.project!!.sections.isEmpty())
+        assertNull(deleted.activeSectionId)
+        assertNull(deleted.activePassage)
+    }
+
+    @Test
+    fun aNewRootKeepsTheActivePassage() {
+        val session = BoardSession().loadSong(twoChordSong()).selectTrainingStep(1)
+
+        val moved = session.pickRoot(PitchClass.D)
+
+        assertEquals(PassageRef("intro", 1), moved.activePassage)
+        assertEquals(1, moved.view(fretboard, prefs).trainingStepIndex)
+    }
 }

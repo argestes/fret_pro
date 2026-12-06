@@ -16,6 +16,7 @@ import com.fretpro.music.ChordType
 import com.fretpro.music.ChordVoicingGenerator
 import com.fretpro.music.Fretboard
 import com.fretpro.music.PitchClass
+import com.fretpro.project.SongStore
 import com.fretpro.project.TrainingRoadmap
 import com.fretpro.project.blueMoonTestProject
 import com.fretpro.training.VoicingPreferences
@@ -67,7 +68,12 @@ class FretProAppUiTest {
             clickButton("Load Blue Moon test case")
         } else {
             clickButton("Song", substring = false)
-            clickButton("Blue Moon", substring = false)
+            // An earlier test can save Blue Moon as a song. Pick the example card.
+            val example = onNode(
+                hasClickAction() and hasText("Blue Moon") and hasText("opens as a new copy", substring = true),
+            )
+            runCatching { example.performScrollTo() }
+            example.performClick()
         }
     }
 
@@ -117,7 +123,7 @@ class FretProAppUiTest {
     }
 
     @Test
-    fun aNewVoicingPickIsSavedAsThePreference() = runAppTest {
+    fun aNewVoicingPickIsSavedAsThePreferenceAndInTheSong() = runAppTest {
         setContent { FretProApp(voicingPreferences = prefs) }
 
         openBlueMoon()
@@ -128,6 +134,14 @@ class FretProAppUiTest {
         val bb7 = Chord(PitchClass.parse("Bb"), ChordType.DOMINANT_SEVENTH)
         val secondVoicing = ChordVoicingGenerator.generate(Fretboard(), bb7)[1]
         assertEquals(secondVoicing.fretsLowToHigh, prefs.saved[bb7.root to bb7.type])
+
+        // The changed example saves as a song after the autosave wait, into the test home folder.
+        mainClock.advanceTimeBy(1_000)
+        waitForIdle()
+        assertTrue(System.getProperty("user.home").endsWith("test-home"))
+        val entry = SongStore.list().first { it.title == "Blue Moon" }
+        val passage = SongStore.load(entry.id)!!.sections.first().scaleRoadmap.first()
+        assertEquals(secondVoicing.fretsLowToHigh, passage.chord.voicingFretsLowToHigh)
     }
 
     @Test
