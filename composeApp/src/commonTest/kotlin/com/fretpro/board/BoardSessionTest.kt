@@ -69,6 +69,16 @@ class BoardSessionTest {
     }
 
     @Test
+    fun theFirstTapOnAPlainScaleRemovesOnlyThatNote() {
+        val session = BoardSession().pickRoot(PitchClass.C).pickScaleType(ScaleType.MAJOR)
+
+        val tapped = session.toggleNote(PitchClass.E)
+
+        assertEquals(Scale(PitchClass.C, ScaleType.MAJOR).notes - PitchClass.E, tapped.editedNotes)
+        assertEquals(tapped.editedNotes, tapped.view(fretboard, prefs).highlightedNotes)
+    }
+
+    @Test
     fun aNoteOutsideTheShownScaleStopsThePreview() {
         val previewing = BoardSession().loadScale(
             SavedScale(PitchClass.C, ScaleType.MAJOR, notes = setOf(PitchClass.C, PitchClass.E, PitchClass.G)),
@@ -110,7 +120,7 @@ class BoardSessionTest {
         val overridden = chordSession().selectVoicing(voicings[2].fretsLowToHigh)
         assertEquals(voicings[2], overridden.view(fretboard, prefs).selectedVoicing)
 
-        // A new root goes back to the preference for the new chord.
+        // A new root drops the override, so C major shows the preference again.
         assertEquals(voicings[1], overridden.pickRoot(PitchClass.D).pickRoot(PitchClass.C).view(fretboard, prefs).selectedVoicing)
     }
 

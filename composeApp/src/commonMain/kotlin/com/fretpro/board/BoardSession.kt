@@ -119,7 +119,7 @@ data class BoardSession(
 
     // Song navigation
 
-    /** Opens a song and shows the chord of its first passage. */
+    /** Opens a song and shows the chord of the first passage of its first section, if it has one. */
     fun loadSong(song: SongProject): BoardSession {
         val opened = copy(project = song)
         val first = song.sections.firstOrNull() ?: return opened
