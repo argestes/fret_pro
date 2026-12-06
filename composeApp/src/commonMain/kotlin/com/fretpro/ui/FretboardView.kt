@@ -7,6 +7,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -157,12 +159,14 @@ fun FretboardView(
             val centerX = leftPadding + openWidth + fretWidth * (fret - 0.5f)
             Text(
                 text = fret.toString(),
+                // The box is centered on the fret space, and the text is centered in the box.
                 modifier = Modifier.offset(
-                    x = centerX - 12.dp,
+                    x = centerX - 16.dp,
                     y = 10.dp,
-                ).size(24.dp),
+                ).width(32.dp),
                 color = Muted,
                 fontSize = 11.sp,
+                textAlign = TextAlign.Center,
             )
         }
 

@@ -4,6 +4,7 @@ import com.fretpro.music.AccidentalStyle
 import com.fretpro.music.ChordType
 import com.fretpro.music.PitchClass
 import com.fretpro.music.ScaleType
+import com.fretpro.music.relatedScaleType
 import com.fretpro.music.symbol
 
 /**
@@ -105,3 +106,64 @@ fun SongProject.moveSection(sectionId: String, offset: Int): SongProject {
     reordered.add(to, section)
     return copy(sections = reordered)
 }
+
+/**
+ * Stores [fretsLowToHigh] as the voicing of one roadmap passage. Nothing changes when the
+ * passage does not exist, or when its chord is not [root] and [type]: the board then shows
+ * another chord, and its voicing does not belong to this passage.
+ */
+fun SongProject.setPassageVoicing(
+    sectionId: String,
+    passageIndex: Int,
+    root: PitchClass,
+    type: ChordType,
+    fretsLowToHigh: List<Int?>,
+): SongProject = updateSection(sectionId) { section ->
+    val passage = section.scaleRoadmap.getOrNull(passageIndex)
+    if (passage == null || passage.chord.root != root || passage.chord.type != type) {
+        section
+    } else {
+        val roadmap = section.scaleRoadmap.toMutableList()
+        roadmap[passageIndex] = passage.copy(chord = passage.chord.copy(voicingFretsLowToHigh = fretsLowToHigh))
+        section.copy(scaleRoadmap = roadmap)
+    }
+}
+
+/** A passage for [chord] with [scaleType] on the same root. The chord symbol is its label. */
+fun passageFor(chord: SavedChord, scaleType: ScaleType): ScalePassage = ScalePassage(
+    chordContext = chord.symbol,
+    chord = chord,
+    scale = SavedScale(chord.root, scaleType, chord.accidentalStyle),
+)
+
+/** Adds [passage] at the end of the section's roadmap. */
+fun SongProject.addPassage(sectionId: String, passage: ScalePassage): SongProject =
+    updateSection(sectionId) { it.copy(scaleRoadmap = it.scaleRoadmap + passage) }
+
+/** Removes the passage at [passageIndex]. Nothing changes for an index that does not exist. */
+fun SongProject.removePassage(sectionId: String, passageIndex: Int): SongProject =
+    updateSection(sectionId) { section ->
+        if (passageIndex !in section.scaleRoadmap.indices) {
+            section
+        } else {
+            section.copy(scaleRoadmap = section.scaleRoadmap.filterIndexed { index, _ -> index != passageIndex })
+        }
+    }
+
+/**
+ * Moves the chords of an older song into the roadmap, so the section editor shows and edits them.
+ * Each chord gets its related scale, or the major scale. The chords come before the existing passages.
+ */
+fun SongProject.chordsAsPassages(): SongProject = copy(
+    sections = sections.map { section ->
+        if (section.chords.isEmpty()) {
+            section
+        } else {
+            section.copy(
+                chords = emptyList(),
+                scaleRoadmap = section.chords.map { passageFor(it, it.type.relatedScaleType() ?: ScaleType.MAJOR) } +
+                    section.scaleRoadmap,
+            )
+        }
+    },
+)
