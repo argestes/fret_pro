@@ -102,13 +102,15 @@ import com.fretpro.project.TrainingRoadmap
 import com.fretpro.project.blueMoonTestProject
 import com.fretpro.project.onTheSunnySideProject
 import com.fretpro.training.PlatformVoicingPreferences
+import com.fretpro.training.VoicingPreferences
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+/** The whole app screen. Tests pass their own [voicingPreferences], so they do not write the player's store. */
 @Composable
-fun FretProApp() {
+fun FretProApp(voicingPreferences: VoicingPreferences = PlatformVoicingPreferences) {
     var session by remember { mutableStateOf(BoardSession()) }
     var showNoteNames by remember { mutableStateOf(true) }
     var showCreateProject by remember { mutableStateOf(false) }
@@ -123,7 +125,6 @@ fun FretProApp() {
     val printMutex = remember { Mutex() }
     var sectionToRename by remember { mutableStateOf<SongSection?>(null) }
     val fretboard = remember { Fretboard() }
-    val voicingPreferences = PlatformVoicingPreferences
     // Voicing generation is the costly part, so work out the view only for a new session.
     val view = remember(session) { session.view(fretboard, voicingPreferences) }
     val project = session.project
