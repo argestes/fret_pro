@@ -78,6 +78,16 @@ internal object FretProIcons {
         lineIcon("ChevronRight") { moveTo(9f, 6f); lineTo(15f, 12f); lineTo(9f, 18f) }
     }
 
+    /** A chevron that points up. */
+    val ChevronUp: ImageVector by lazy {
+        lineIcon("ChevronUp") { moveTo(6f, 15f); lineTo(12f, 9f); lineTo(18f, 15f) }
+    }
+
+    /** A chevron that points down. */
+    val ChevronDown: ImageVector by lazy {
+        lineIcon("ChevronDown") { moveTo(6f, 9f); lineTo(12f, 15f); lineTo(18f, 9f) }
+    }
+
     /** A printer: the paper tray, the body and the paper that comes out. */
     val Print: ImageVector by lazy {
         lineIcon("Print") {

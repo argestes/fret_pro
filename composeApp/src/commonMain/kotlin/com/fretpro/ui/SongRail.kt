@@ -34,147 +34,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fretpro.music.Chord
 import com.fretpro.music.Scale
-import com.fretpro.project.SavedChord
-import com.fretpro.project.SavedScale
 import com.fretpro.project.SongProject
 import com.fretpro.project.SongSection
-
-@Composable
-internal fun ProjectRail(
-    project: SongProject?,
-    activeSectionId: String?,
-    onCreateProject: () -> Unit,
-    onLoadTestCase: () -> Unit,
-    onLoadSunnySide: () -> Unit,
-    onShowScaleRoadmap: () -> Unit,
-    onSectionSelected: (SongSection) -> Unit,
-    onScaleSelected: (SavedScale) -> Unit,
-    onChordSelected: (SavedChord) -> Unit,
-    onAddSection: () -> Unit,
-    onRenameSection: (SongSection) -> Unit,
-    onDeleteSection: (String) -> Unit,
-    onMoveSection: (String, Int) -> Unit,
-    onCloseProject: () -> Unit,
-    compact: Boolean = false,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        modifier = modifier,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        shape = RoundedCornerShape(20.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Column(Modifier.padding(if (compact) 16.dp else 18.dp)) {
-            Text("ARRANGEMENT", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(7.dp))
-            if (project == null) {
-                Text("Build your song", color = MaterialTheme.colorScheme.onSurface, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    "Create named sections, then collect scale context and chord progressions inside them.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp,
-                )
-                Spacer(Modifier.height(18.dp))
-                OutlinedButton(
-                    onClick = onCreateProject,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("Start a song")
-                }
-                Spacer(Modifier.height(10.dp))
-                Button(
-                    onClick = onLoadTestCase,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.primary,
-                    ),
-                ) {
-                    Text("Load Blue Moon test case")
-                }
-                Spacer(Modifier.height(10.dp))
-                OutlinedButton(
-                    onClick = onLoadSunnySide,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("On the Sunny Side of the Street")
-                }
-                Spacer(if (compact) Modifier.height(20.dp) else Modifier.weight(1f))
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(project.title, color = MaterialTheme.colorScheme.onSurface, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "${project.sections.size} ${if (project.sections.size == 1) "section" else "sections"}",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 12.sp,
-                        )
-                    }
-                    TextButton(onClick = onCloseProject) {
-                        Text("Close", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
-                    }
-                    OutlinedButton(onClick = onAddSection) {
-                        Text("+ Section", fontSize = 11.sp)
-                    }
-                }
-                if (project.sections.any { it.scaleRoadmap.isNotEmpty() }) {
-                    Spacer(Modifier.height(10.dp))
-                    Button(
-                        onClick = onShowScaleRoadmap,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.primary,
-                        ),
-                    ) {
-                        Text("Show scale roadmap")
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
-                Column(
-                    modifier = if (compact) {
-                        Modifier.fillMaxWidth()
-                    } else {
-                        Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
-                    },
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    project.sections.forEachIndexed { index, section ->
-                        SectionCard(
-                            number = index + 1,
-                            section = section,
-                            selected = section.id == activeSectionId,
-                            onClick = { onSectionSelected(section) },
-                            onScaleSelected = { savedScale ->
-                                onSectionSelected(section)
-                                onScaleSelected(savedScale)
-                            },
-                            onChordSelected = { savedChord ->
-                                onSectionSelected(section)
-                                onChordSelected(savedChord)
-                            },
-                            onRename = { onRenameSection(section) },
-                            onDelete = { onDeleteSection(section.id) },
-                            onMoveUp = { onMoveSection(section.id, -1) },
-                            onMoveDown = { onMoveSection(section.id, 1) },
-                            canMoveUp = index > 0,
-                            canMoveDown = index < project.sections.lastIndex,
-                        )
-                    }
-                }
-                if (compact) {
-                    Spacer(Modifier.height(20.dp))
-                }
-            }
-            Text("Changes stay local for now", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
-        }
-    }
-}
 
 @Composable
 internal fun SectionCard(
@@ -182,8 +43,6 @@ internal fun SectionCard(
     section: SongSection,
     selected: Boolean,
     onClick: () -> Unit,
-    onScaleSelected: (SavedScale) -> Unit,
-    onChordSelected: (SavedChord) -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
     onMoveUp: () -> Unit,
@@ -242,7 +101,6 @@ internal fun SectionCard(
                 HarmonyChip(
                     label = "Scale · ${savedScale.label}",
                     highlighted = selected,
-                    onClick = { onScaleSelected(savedScale) },
                 )
             } ?: Text(
                 if (section.scaleRoadmap.isNotEmpty()) {
@@ -255,26 +113,21 @@ internal fun SectionCard(
             )
 
             Spacer(Modifier.height(8.dp))
-            if (section.scaleRoadmap.isNotEmpty()) {
-                Text(
-                    "Chord-to-scale passages",
-                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-            } else if (section.chords.isEmpty()) {
+            // A roadmap section shows the chords of its passages, in order.
+            val chordSymbols = if (section.scaleRoadmap.isNotEmpty()) {
+                section.scaleRoadmap.map { it.chord.symbol }
+            } else {
+                section.chords.map { it.symbol }
+            }
+            if (chordSymbols.isEmpty()) {
                 Text("Add chords to build a progression", color = Steel, fontSize = 11.sp)
             } else {
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    section.chords.forEach { savedChord ->
-                        HarmonyChip(
-                            label = savedChord.symbol,
-                            highlighted = false,
-                            onClick = { onChordSelected(savedChord) },
-                        )
+                    chordSymbols.forEach { symbol ->
+                        HarmonyChip(label = symbol, highlighted = false)
                     }
                 }
             }
@@ -300,10 +153,10 @@ internal fun SectionCard(
 internal fun HarmonyChip(
     label: String,
     highlighted: Boolean,
-    onClick: () -> Unit,
 ) {
+    // A label only: a tap passes through to the section card.
     Surface(
-        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick),
+        modifier = Modifier.clip(RoundedCornerShape(8.dp)),
         color = if (highlighted) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
         shape = RoundedCornerShape(8.dp),
         border = androidx.compose.foundation.BorderStroke(

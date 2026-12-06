@@ -24,15 +24,32 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
+import com.fretpro.project.parentMajorKey
+import com.fretpro.project.homeKey
+import com.fretpro.project.notesOutside
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.fretpro.music.AccidentalStyle
 import com.fretpro.music.Chord
 import com.fretpro.music.HarmonyKind
+import com.fretpro.music.PitchClass
 import com.fretpro.music.Scale
 import com.fretpro.project.ScalePassage
 import com.fretpro.project.SongProject
@@ -61,6 +78,10 @@ internal fun HiddenRoadmapBar(
     }
 }
 
+/**
+ * The editor of the selected section: its name, its chords with their scales, and a filter by key.
+ * A tile shows a passage on the board. The cross on a tile removes it. "Add chord" adds one.
+ */
 @Composable
 internal fun ScaleRoadmapPanel(
     project: SongProject,
@@ -68,12 +89,31 @@ internal fun ScaleRoadmapPanel(
     activePassageIndex: Int?,
     harmonyKind: HarmonyKind,
     onPassageSelected: (SongSection, Int, HarmonyKind) -> Unit,
+    onRenameSection: (SongSection) -> Unit,
+    onAddPassage: (SongSection) -> Unit,
+    onRemovePassage: (SongSection, Int) -> Unit,
     onHide: () -> Unit,
     compact: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val sections = project.sections.filter { it.scaleRoadmap.isNotEmpty() }
-    val activeSection = sections.firstOrNull { it.id == activeSectionId } ?: sections.firstOrNull()
+    val activeSection = project.sections.firstOrNull { it.id == activeSectionId } ?: project.sections.firstOrNull()
+    // One question per chord: are all its notes in the key of the section? The chips split on that.
+    val homeKey = activeSection?.homeKey(project)
+    val keyStyle = activeSection?.scale?.accidentalStyle
+        ?: activeSection?.scaleRoadmap?.firstOrNull()?.scale?.accidentalStyle
+        ?: AccidentalStyle.FLATS
+    val outsideNotes: List<List<PitchClass>> = remember(activeSection, homeKey) {
+        activeSection?.scaleRoadmap?.map { passage -> homeKey?.let { passage.chord.notesOutside(it) }.orEmpty() }.orEmpty()
+    }
+    val inKey = outsideNotes.indices.filter { outsideNotes[it].isEmpty() }
+    val outside = outsideNotes.indices.filter { outsideNotes[it].isNotEmpty() }
+    // The chips only mark chords. Every chord stays in song order, so the training progression does not change.
+    var keyFilter by remember(activeSection?.id) { mutableStateOf(KeyFilter.ALL) }
+    val markedPassages = when (keyFilter) {
+        KeyFilter.ALL -> outsideNotes.indices.toSet()
+        KeyFilter.IN_KEY -> inKey.toSet()
+        KeyFilter.OUTSIDE -> outside.toSet()
+    }
 
     Surface(
         modifier = modifier,
@@ -82,104 +122,154 @@ internal fun ScaleRoadmapPanel(
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(Modifier.padding(if (compact) 16.dp else 22.dp)) {
+            if (activeSection == null) {
+                Text("Add a section to start this song.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                return@Column
+            }
+            val position = project.sections.indexOf(activeSection) + 1
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        project.title,
+                        activeSection.title,
                         color = MaterialTheme.colorScheme.onSurface,
                         fontSize = if (compact) 22.sp else 26.sp,
                         fontWeight = FontWeight.Bold,
                     )
+                    val changes = activeSection.scaleRoadmap.size
                     Text(
-                        "Scales + chord voicings · melody omitted",
+                        "${project.title}  ·  section $position of ${project.sections.size}  ·  " +
+                            "$changes ${if (changes == 1) "chord" else "chords"}" +
+                            (activeSection.scale?.let { "  ·  ${it.label}" } ?: ""),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 13.sp,
                     )
                 }
-                OutlinedButton(onClick = onHide) {
-                    Text("Hide")
-                }
+                TextButton(onClick = { onRenameSection(activeSection) }) { Text("Rename") }
+                Spacer(Modifier.width(4.dp))
+                OutlinedButton(onClick = onHide) { Text("Hide") }
             }
-            Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                sections.forEach { section ->
-                    val selected = section.id == activeSection?.id
-                    FilterChip(
-                        selected = selected,
-                        onClick = { onPassageSelected(section, 0, harmonyKind) },
-                        label = { Text("${section.title}  ·  ${section.scaleRoadmap.size} changes") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.primary,
-                        ),
-                        border = FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = selected,
-                            borderColor = MaterialTheme.colorScheme.outlineVariant,
-                            selectedBorderColor = MaterialTheme.colorScheme.primary,
-                            selectedBorderWidth = 1.dp,
-                        ),
-                    )
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            Text(
-                "SHOW ON FRETBOARD",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-            )
-            Spacer(Modifier.height(6.dp))
-            SegmentedChoice(
-                options = HarmonyKind.entries,
-                selected = harmonyKind,
-                label = { if (it == HarmonyKind.SCALE) "Playable scales" else "Chord voicings" },
-                onSelected = { kind ->
-                    activeSection?.let { section ->
-                        val index = (activePassageIndex ?: 0).coerceIn(section.scaleRoadmap.indices)
-                        onPassageSelected(section, index, kind)
+
+            if (homeKey != null && inKey.isNotEmpty() && outside.isNotEmpty()) {
+                val keyName = "${homeKey.displayName(keyStyle)} major"
+                Spacer(Modifier.height(12.dp))
+                SectionLabel("Key of this section: $keyName")
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    KeyChip("All  ·  ${outsideNotes.size}", keyFilter == KeyFilter.ALL) { keyFilter = KeyFilter.ALL }
+                    KeyChip("In $keyName  ·  ${inKey.size}", keyFilter == KeyFilter.IN_KEY) { keyFilter = KeyFilter.IN_KEY }
+                    KeyChip("Outside the key  ·  ${outside.size}", keyFilter == KeyFilter.OUTSIDE) {
+                        keyFilter = KeyFilter.OUTSIDE
                     }
+                }
+            }
+
+            if (activeSection.scaleRoadmap.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                SectionLabel("Show on fretboard")
+                Spacer(Modifier.height(6.dp))
+                SegmentedChoice(
+                    options = HarmonyKind.entries,
+                    selected = harmonyKind,
+                    label = { if (it == HarmonyKind.SCALE) "Playable scales" else "Chord voicings" },
+                    onSelected = { kind ->
+                        val index = (activePassageIndex ?: 0).coerceIn(activeSection.scaleRoadmap.indices)
+                        onPassageSelected(activeSection, index, kind)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            Spacer(Modifier.height(12.dp))
+            SectionLabel(
+                if (activeSection.scaleRoadmap.isEmpty()) {
+                    "No chords yet  ·  add the first one"
+                } else if (harmonyKind == HarmonyKind.SCALE) {
+                    "Chord > playable scale"
+                } else {
+                    "Select a chord shape"
                 },
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(12.dp))
-            Text(
-                activeSection?.let {
-                    if (harmonyKind == HarmonyKind.SCALE) {
-                        "SECTION ${it.title}  ·  CHORD CONTEXT > PLAYABLE SCALE"
-                    } else {
-                        "SECTION ${it.title}  ·  SELECT A CHORD SHAPE"
-                    }
-                } ?: "NO SCALE ROADMAP",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
             )
             Spacer(Modifier.height(8.dp))
+            val tileWidth = if (compact) 154.dp else 174.dp
+            val rowScroll = rememberScrollState()
+            val tileStepPx = with(LocalDensity.current) { (tileWidth + 8.dp).roundToPx() }
+            // The training progression moves the active chord. Keep its tile on the screen, with one tile before it.
+            LaunchedEffect(activeSection.id, activePassageIndex) {
+                val index = activePassageIndex ?: return@LaunchedEffect
+                rowScroll.animateScrollTo(((index - 1).coerceAtLeast(0) * tileStepPx).coerceAtMost(rowScroll.maxValue))
+            }
             Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rowScroll),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                activeSection?.let { section ->
-                    section.scaleRoadmap.forEachIndexed { index, passage ->
-                        ScalePassageCard(
-                            passage = passage,
-                            harmonyKind = harmonyKind,
-                            selected = index == activePassageIndex,
-                            onClick = { onPassageSelected(section, index, harmonyKind) },
-                            modifier = Modifier.width(if (compact) 154.dp else 174.dp),
-                        )
-                    }
+                activeSection.scaleRoadmap.indices.forEach { index ->
+                    ScalePassageCard(
+                        passage = activeSection.scaleRoadmap[index],
+                        harmonyKind = harmonyKind,
+                        selected = index == activePassageIndex,
+                        onClick = { onPassageSelected(activeSection, index, harmonyKind) },
+                        onRemove = { onRemovePassage(activeSection, index) },
+                        outsideNote = homeKey?.let { key ->
+                            outsideNotes[index].takeIf { it.isNotEmpty() }?.let { notes ->
+                                notes.joinToString(" ") { it.displayName(keyStyle) } +
+                                    " not in ${key.displayName(keyStyle)} major"
+                            }
+                        },
+                        modifier = Modifier.width(tileWidth).alpha(if (index in markedPassages) 1f else 0.35f),
+                    )
                 }
+                AddPassageTile(onClick = { onAddPassage(activeSection) }, modifier = Modifier.width(tileWidth))
             }
         }
     }
+}
+
+/** The last tile of the row: it opens the dialog that adds a chord to the section. */
+@Composable
+private fun AddPassageTile(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    OutlinedCard(
+        onClick = onClick,
+        modifier = modifier.height(96.dp),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(FretProIcons.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.width(6.dp))
+            Text("Add chord", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+/** A filter chip for one key of the section, in the colors of the section chips. */
+@Composable
+private fun KeyChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label) },
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+            selectedLabelColor = MaterialTheme.colorScheme.primary,
+        ),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = selected,
+            borderColor = MaterialTheme.colorScheme.outlineVariant,
+            selectedBorderColor = MaterialTheme.colorScheme.primary,
+            selectedBorderWidth = 1.dp,
+        ),
+    )
 }
 
 @Composable
@@ -189,9 +279,12 @@ internal fun ScalePassageCard(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onRemove: (() -> Unit)? = null,
+    /** For a chord outside the key: the notes that leave it, as "Db not in Eb major". */
+    outsideNote: String? = null,
 ) {
     Surface(
-        modifier = modifier.height(88.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick),
+        modifier = modifier.height(96.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick),
         color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = RoundedCornerShape(12.dp),
         border = androidx.compose.foundation.BorderStroke(
@@ -230,7 +323,18 @@ internal fun ScalePassageCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
+                onRemove?.let {
+                    Icon(
+                        FretProIcons.Close,
+                        contentDescription = "Remove this chord",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp).clip(RoundedCornerShape(4.dp)).clickable(onClick = it),
+                    )
+                }
             }
             Text(
                 if (harmonyKind == HarmonyKind.SCALE) {
@@ -244,9 +348,21 @@ internal fun ScalePassageCard(
                 fontWeight = FontWeight.SemiBold,
                 lineHeight = 18.sp,
             )
+            outsideNote?.let { note ->
+                Text(
+                    note,
+                    color = MaterialTheme.colorScheme.tertiary,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
+
+/** Which chords of the section the key chips show. */
+private enum class KeyFilter { ALL, IN_KEY, OUTSIDE }
 
 
 @Composable

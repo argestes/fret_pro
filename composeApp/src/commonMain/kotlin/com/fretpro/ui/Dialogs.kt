@@ -16,6 +16,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.fretpro.project.SavedChord
+import com.fretpro.music.symbol
+import com.fretpro.music.relatedScaleType
+import com.fretpro.music.ScaleType
+import com.fretpro.music.Scale
+import com.fretpro.music.PitchClass
+import com.fretpro.music.ChordType
+import com.fretpro.music.Chord
+import com.fretpro.music.AccidentalStyle
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
 
 @Composable
 internal fun CreateProjectDialog(
@@ -109,5 +122,76 @@ internal fun SectionNameDialog(
                 Text("Cancel")
             }
         },
+    )
+}
+
+/**
+ * Adds a chord to a section. The scale list holds only the scales that contain every chord note,
+ * and it starts on the usual scale for the chord. The dialog opens on the chord of the board.
+ */
+@Composable
+internal fun AddPassageDialog(
+    sectionTitle: String,
+    initialRoot: PitchClass,
+    initialChordType: ChordType,
+    accidentalStyle: AccidentalStyle,
+    onDismiss: () -> Unit,
+    onAdd: (SavedChord, ScaleType) -> Unit,
+) {
+    var root by remember { mutableStateOf(initialRoot) }
+    var chordType by remember { mutableStateOf(initialChordType) }
+    val fittingScales = remember(root, chordType) {
+        val chordNotes = Chord(root, chordType).notes
+        ScaleType.entries.filter { Scale(root, it).notes.containsAll(chordNotes) }
+    }
+    var scaleType by remember(root, chordType) {
+        mutableStateOf(chordType.relatedScaleType()?.takeIf { it in fittingScales } ?: fittingScales.firstOrNull())
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Add a chord to $sectionTitle") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    LabeledDropdown(
+                        label = "Root",
+                        value = root.displayName(accidentalStyle),
+                        values = PitchClass.entries,
+                        itemLabel = { it.displayName(accidentalStyle) },
+                        onSelected = { root = it },
+                        modifier = Modifier.width(110.dp),
+                    )
+                    LabeledDropdown(
+                        label = "Chord",
+                        value = chordType.displayName,
+                        values = ChordType.entries,
+                        itemLabel = { it.displayName },
+                        onSelected = { chordType = it },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                LabeledDropdown(
+                    label = "Scale over the chord",
+                    value = scaleType?.let { "${root.displayName(accidentalStyle)} ${it.displayName}" } ?: "No scale fits",
+                    values = fittingScales,
+                    itemLabel = { "${root.displayName(accidentalStyle)} ${it.displayName}" },
+                    itemGroup = { it.family },
+                    onSelected = { scaleType = it },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    "${fittingScales.size} scales contain every note of ${chordType.symbol(root, accidentalStyle)}.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = scaleType != null,
+                onClick = { scaleType?.let { onAdd(SavedChord(root, chordType, accidentalStyle), it) } },
+            ) { Text("Add chord") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

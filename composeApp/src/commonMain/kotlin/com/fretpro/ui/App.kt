@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -60,16 +61,28 @@ import com.fretpro.project.SavedChord
 import com.fretpro.project.SavedScale
 import com.fretpro.project.customNotesLabel
 import com.fretpro.project.ScalePassage
+import com.fretpro.project.SavedSongEntry
 import com.fretpro.project.SongProject
+import com.fretpro.project.SongStore
+import com.fretpro.project.chordsAsPassages
+import com.fretpro.project.passageFor
+import com.fretpro.project.removePassage
+import com.fretpro.project.addPassage
 import com.fretpro.project.SongSection
 import com.fretpro.project.append
 import com.fretpro.project.blueMoonTestProject
 import com.fretpro.project.moveSection
 import com.fretpro.project.onTheSunnySideProject
 import com.fretpro.project.removeSection
+import com.fretpro.project.setPassageVoicing
 import com.fretpro.project.updateSection
+import kotlin.random.Random
 import com.fretpro.training.loadTrainingVoicing
 import com.fretpro.training.saveTrainingVoicing
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberUpdatedState
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -77,7 +90,6 @@ import kotlinx.coroutines.sync.withLock
 /** The board panel height below which the fretboard looks squashed. */
 internal val MinBoardPanelHeight = 430.dp
 
-internal val BuiltInSongIds = setOf("blue-moon-test", "on-the-sunny-side-of-the-street")
 
 internal val DefaultRoot = PitchClass.parse("Eb")
 
@@ -86,6 +98,9 @@ internal data class TrainingRoadmapStep(
     val passageIndex: Int,
     val passage: ScalePassage,
 )
+
+/** The wait after a change before the open song saves. */
+private const val AutosaveDelayMillis = 800L
 
 @Composable
 fun FretProApp() {
@@ -96,13 +111,20 @@ fun FretProApp() {
     var accidentalStyle by remember { mutableStateOf(AccidentalStyle.FLATS) }
     var showNoteNames by remember { mutableStateOf(true) }
     var project by remember { mutableStateOf<SongProject?>(null) }
+    // The song as it was when it was last opened or saved. A difference means unsaved changes.
+    var baselineProject by remember { mutableStateOf<SongProject?>(null) }
+    var projectSavedLocally by remember { mutableStateOf(false) }
+    var savedSongs by remember { mutableStateOf(SongStore.list()) }
+    var savedSongToDelete by remember { mutableStateOf<SavedSongEntry?>(null) }
+    var sectionForNewPassage by remember { mutableStateOf<SongSection?>(null) }
     var activeSectionId by remember { mutableStateOf<String?>(null) }
     var showCreateProject by remember { mutableStateOf(false) }
     var showAddSection by remember { mutableStateOf(false) }
     var showScaleRoadmap by remember { mutableStateOf(false) }
-    var showCloseProject by remember { mutableStateOf(false) }
+    var saveFailed by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var destination by remember { mutableStateOf(Destination.EXPLORE) }
+    var arrangementCollapsed by remember { mutableStateOf(false) }
     var printerAddress by remember { mutableStateOf(PrinterSettings.loadAddress()) }
     val appScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -110,6 +132,8 @@ fun FretProApp() {
     val printMutex = remember { Mutex() }
     var sectionToRename by remember { mutableStateOf<SongSection?>(null) }
     var activePassageIndex by remember { mutableStateOf<Int?>(null) }
+    // The section of the passage on the board. The selected section can differ from it.
+    var activePassageSectionId by remember { mutableStateOf<String?>(null) }
     var selectedVoicingFrets by remember { mutableStateOf<List<Int?>?>(null) }
     val fretboard = remember { Fretboard() }
     val scale = Scale(root, scaleType)
@@ -151,7 +175,7 @@ fun FretProApp() {
         }
     }
     val activeTrainingStepIndex = trainingRoadmap.indexOfFirst { step ->
-        step.section.id == activeSectionId && step.passageIndex == activePassageIndex
+        step.section.id == activePassageSectionId && step.passageIndex == activePassageIndex
     }.takeIf { it >= 0 }
     val upcomingTrainingStep = activeTrainingStepIndex
         ?.takeIf { harmonyKind == HarmonyKind.CHORD && trainingRoadmap.size > 1 }
@@ -225,9 +249,15 @@ fun FretProApp() {
     fun selectSection(section: SongSection) {
         activeSectionId = section.id
         activePassageIndex = if (section.scaleRoadmap.isEmpty()) null else 0
+        activePassageSectionId = section.id
         section.scale?.let(::loadScale)
             ?: section.scaleRoadmap.firstOrNull()?.scale?.let(::loadScale)
             ?: section.chords.lastOrNull()?.let(::loadChord)
+    }
+
+    /** Marks a section as active for editing. The board and the training progression stay as they are. */
+    fun focusSection(section: SongSection) {
+        activeSectionId = section.id
     }
 
     fun selectRoadmapPassage(
@@ -238,6 +268,7 @@ fun FretProApp() {
         val passage = section.scaleRoadmap.getOrNull(passageIndex) ?: return
         activeSectionId = section.id
         activePassageIndex = passageIndex
+        activePassageSectionId = section.id
         when (kind) {
             HarmonyKind.SCALE -> loadScale(passage.scale)
             HarmonyKind.CHORD -> loadChord(passage.chord)
@@ -256,17 +287,41 @@ fun FretProApp() {
                     ),
                 )
             } else {
+                // A chord goes into the section editor as a passage, with its usual scale.
+                val chord = SavedChord(
+                    root = root,
+                    type = chordType,
+                    accidentalStyle = accidentalStyle,
+                    voicingFretsLowToHigh = selectedVoicing?.fretsLowToHigh,
+                )
                 section.copy(
-                    chords = section.chords + SavedChord(
-                        root = root,
-                        type = chordType,
-                        accidentalStyle = accidentalStyle,
-                        voicingFretsLowToHigh = selectedVoicing?.fretsLowToHigh,
-                    ),
+                    scaleRoadmap = section.scaleRoadmap + passageFor(chord, chordType.relatedScaleType() ?: ScaleType.MAJOR),
                 )
             }
         }
         activeSectionId = sectionId
+    }
+
+    /** Adds a chord from the dialog to the end of the section, and shows it on the board. */
+    fun addPassage(sectionId: String, chord: SavedChord, scale: ScaleType) {
+        val updated = project?.addPassage(sectionId, passageFor(chord, scale)) ?: return
+        project = updated
+        updated.sections.firstOrNull { it.id == sectionId }?.let { section ->
+            selectRoadmapPassage(section, section.scaleRoadmap.lastIndex, harmonyKind)
+        }
+    }
+
+    /** Removes a passage. The active passage keeps pointing at the same chord, or clears when it goes. */
+    fun removePassage(section: SongSection, index: Int) {
+        project = project?.removePassage(section.id, index)
+        if (activePassageSectionId == section.id) {
+            val active = activePassageIndex ?: return
+            activePassageIndex = when {
+                active == index -> null
+                active > index -> active - 1
+                else -> active
+            }
+        }
     }
 
     fun addCurrentHarmony() {
@@ -323,9 +378,16 @@ fun FretProApp() {
         previewingMatch = false
     }
 
+    // The choice is the default for this chord type on this device. When a song passage is
+    // on the board, the passage also keeps the choice, and a song save stores it.
     fun selectTrainingVoicing(voicing: ChordVoicing) {
         selectedVoicingFrets = voicing.fretsLowToHigh
         saveTrainingVoicing(root, chordType, voicing.fretsLowToHigh)
+        val sectionId = activePassageSectionId
+        val passageIndex = activePassageIndex
+        if (sectionId != null && passageIndex != null) {
+            project = project?.setPassageVoicing(sectionId, passageIndex, root, chordType, voicing.fretsLowToHigh)
+        }
     }
 
     fun addSection(title: String) {
@@ -336,7 +398,6 @@ fun FretProApp() {
         )
         project = existingProject.append(section)
         activeSectionId = section.id
-        activePassageIndex = null
     }
 
     fun renameSection(sectionId: String, title: String) {
@@ -383,28 +444,101 @@ fun FretProApp() {
         }
     }
 
+    // Songs save on their own, like documents. An example becomes a saved song at its first change.
+    val hasUnsavedChanges = project != null && project != baselineProject
+    val saveStatus = when {
+        saveFailed -> "Cannot save on this device"
+        hasUnsavedChanges -> "Saving…"
+        projectSavedLocally -> "Saved on this device"
+        else -> "Example · a change saves it as your song"
+    }
+
+    /** Saves the open song now. A failure shows a snackbar. */
+    fun saveProject(): Boolean {
+        val current = project ?: return false
+        val saved = SongStore.save(current)
+        saveFailed = !saved
+        if (saved) {
+            baselineProject = current
+            projectSavedLocally = true
+            savedSongs = SongStore.list()
+        } else {
+            appScope.launch {
+                snackbarHostState.showSnackbar(withAccidentalSigns("Cannot save ${current.title}"))
+            }
+        }
+        return saved
+    }
+
+    // Each change starts a short wait. A new change in that time starts the wait again,
+    // so a quick series of changes gives one save.
+    LaunchedEffect(project) {
+        if (project != null && project != baselineProject) {
+            delay(AutosaveDelayMillis)
+            saveProject()
+        }
+    }
+
+    // When the window closes during the wait, save at once.
+    val latestProject by rememberUpdatedState(project)
+    val latestBaseline by rememberUpdatedState(baselineProject)
+    DisposableEffect(Unit) {
+        onDispose {
+            latestProject?.takeIf { it != latestBaseline }?.let(SongStore::save)
+        }
+    }
+
+    fun deleteSavedSong(entry: SavedSongEntry) {
+        SongStore.delete(entry.id)
+        savedSongs = SongStore.list()
+        if (project?.id == entry.id) projectSavedLocally = false
+        savedSongToDelete = null
+    }
+
     fun closeProject() {
         project = null
+        baselineProject = null
+        projectSavedLocally = false
         activeSectionId = null
         activePassageIndex = null
+        activePassageSectionId = null
         showScaleRoadmap = false
-        showCloseProject = false
+        saveFailed = false
     }
 
-    // Built-in songs reload from the start screen, so they close at once.
-    // A song the user built is only in memory, so ask first.
+    // Back to the song list. A change that is still in the wait saves first.
+    // When the save fails, the song stays open, so no change is lost.
     fun requestCloseProject() {
-        val current = project ?: return
-        if (current.id in BuiltInSongIds) closeProject() else showCloseProject = true
+        if (project == null) return
+        if (!hasUnsavedChanges || saveProject()) closeProject()
     }
 
-    fun loadSong(testProject: SongProject) {
+    fun loadSong(testProject: SongProject, savedLocally: Boolean = false) {
         project = testProject
+        baselineProject = testProject
+        projectSavedLocally = savedLocally
+        saveFailed = false
         testProject.sections.firstOrNull()?.let { section ->
             selectRoadmapPassage(section, 0, HarmonyKind.CHORD)
         }
         showScaleRoadmap = true
         destination = Destination.SONG
+        arrangementCollapsed = false
+    }
+
+    fun newSongId(): String = "song-" + Random.nextLong().toULong().toString(36)
+
+    fun openSavedSong(id: String) {
+        val song = SongStore.load(id)
+        if (song != null) {
+            // An older save keeps chords outside the roadmap. Move them in, so the editor shows them.
+            // The moved version differs from the file, so the autosave writes it back.
+            loadSong(song.chordsAsPassages(), savedLocally = true)
+            baselineProject = song
+        } else {
+            savedSongs = SongStore.list()
+            appScope.launch { snackbarHostState.showSnackbar("Cannot open this song") }
+        }
     }
 
     FretProTheme {
@@ -413,14 +547,45 @@ fun FretProApp() {
             snackbarHost = { SnackbarHost(snackbarHostState) },
         ) { scaffoldPadding ->
         Surface(Modifier.fillMaxSize().padding(scaffoldPadding)) {
+            val collapseOnScroll = rememberCollapseOnScroll(arrangementCollapsed) { arrangementCollapsed = it }
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val isCompact = maxWidth < 900.dp
                 val isPhone = maxWidth < 600.dp
 
                 if (isCompact) {
+                    val horizontalPadding = if (isPhone) 14.dp else 24.dp
+                    Column(Modifier.fillMaxSize()) {
+                    ArrangementBar(
+                        project = project,
+                        activeSectionId = activeSectionId,
+                        collapsed = arrangementCollapsed,
+                        onCollapsedChange = { arrangementCollapsed = it },
+                        onCreateProject = { showCreateProject = true },
+                        onLoadTestCase = { loadSong(blueMoonTestProject().copy(id = newSongId())) },
+                        onLoadSunnySide = { loadSong(onTheSunnySideProject().copy(id = newSongId())) },
+                        savedSongs = savedSongs,
+                        onOpenSavedSong = ::openSavedSong,
+                        onDeleteSavedSong = { savedSongToDelete = it },
+                        saveStatus = saveStatus,
+                        onShowScaleRoadmap = { showScaleRoadmap = true },
+                        onSectionSelected = ::focusSection,
+                        onAddSection = { showAddSection = true },
+                        onRenameSection = { sectionToRename = it },
+                        onDeleteSection = ::deleteSection,
+                        onMoveSection = ::moveSection,
+                        onCloseProject = ::requestCloseProject,
+                        compact = true,
+                        modifier = Modifier.fillMaxWidth().padding(
+                            start = horizontalPadding,
+                            end = horizontalPadding,
+                            top = if (isPhone) 14.dp else 20.dp,
+                        ),
+                    )
                     Column(
                         modifier = Modifier
-                            .fillMaxSize()
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .nestedScroll(collapseOnScroll)
                             .verticalScroll(rememberScrollState())
                             .padding(
                                 horizontal = if (isPhone) 14.dp else 24.dp,
@@ -432,9 +597,12 @@ fun FretProApp() {
                             ScaleRoadmapPanel(
                                 project = requireNotNull(project),
                                 activeSectionId = activeSectionId,
-                                activePassageIndex = activePassageIndex,
+                                activePassageIndex = activePassageIndex.takeIf { activePassageSectionId == activeSectionId },
                                 harmonyKind = harmonyKind,
                                 onPassageSelected = ::selectRoadmapPassage,
+                                onRenameSection = { sectionToRename = it },
+                                onAddPassage = { sectionForNewPassage = it },
+                                onRemovePassage = ::removePassage,
                                 onHide = { showScaleRoadmap = false },
                                 compact = true,
                                 modifier = Modifier.fillMaxWidth(),
@@ -442,7 +610,7 @@ fun FretProApp() {
                         } else {
                             // A hidden roadmap leaves a thin bar here, so the user can show it again.
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                if (project?.sections?.any { it.scaleRoadmap.isNotEmpty() } == true) {
+                                if (project != null) {
                                     HiddenRoadmapBar(
                                         title = requireNotNull(project).title,
                                         onShow = { showScaleRoadmap = true },
@@ -506,25 +674,8 @@ fun FretProApp() {
                                 },
                             )
                         }
-                        ProjectRail(
-                            project = project,
-                            activeSectionId = activeSectionId,
-                            onCreateProject = { showCreateProject = true },
-                            onLoadTestCase = { loadSong(blueMoonTestProject()) },
-                            onLoadSunnySide = { loadSong(onTheSunnySideProject()) },
-                            onShowScaleRoadmap = { showScaleRoadmap = true },
-                            onSectionSelected = ::selectSection,
-                            onScaleSelected = ::loadScale,
-                            onChordSelected = ::loadChord,
-                            onAddSection = { showAddSection = true },
-                            onRenameSection = { sectionToRename = it },
-                            onDeleteSection = ::deleteSection,
-                            onMoveSection = ::moveSection,
-                            onCloseProject = ::requestCloseProject,
-                            compact = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
                         Spacer(Modifier.height(2.dp))
+                    }
                     }
                 } else {
                     Row(Modifier.fillMaxSize()) {
@@ -533,31 +684,47 @@ fun FretProApp() {
                             onDestinationChange = { destination = it },
                             onOpenSettings = { showSettings = true },
                         )
-                        Row(
+                        Column(
                             modifier = Modifier.weight(1f).fillMaxHeight().padding(horizontal = 24.dp, vertical = 20.dp),
-                            horizontalArrangement = Arrangement.spacedBy(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
-                            // Song opens the song sections in a pane. Explore gives the board the full width.
-                            if (destination == Destination.SONG) ProjectRail(
+                            // With no song open, the Song tab lists the songs, like a document list.
+                            if (destination == Destination.SONG && project == null) {
+                                SongLibrary(
+                                    savedSongs = savedSongs,
+                                    examples = remember { listOf(blueMoonTestProject(), onTheSunnySideProject()) },
+                                    onNewSong = { showCreateProject = true },
+                                    onOpenExample = { loadSong(it.copy(id = newSongId())) },
+                                    onOpenSavedSong = ::openSavedSong,
+                                    onDeleteSavedSong = { savedSongToDelete = it },
+                                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                                )
+                            } else {
+                            // Song puts the arrangement on top of the main column. It collapses to a strip on scroll.
+                            if (destination == Destination.SONG) ArrangementBar(
                                 project = project,
                                 activeSectionId = activeSectionId,
+                                collapsed = arrangementCollapsed,
+                                onCollapsedChange = { arrangementCollapsed = it },
                                 onCreateProject = { showCreateProject = true },
-                                onLoadTestCase = { loadSong(blueMoonTestProject()) },
-                                onLoadSunnySide = { loadSong(onTheSunnySideProject()) },
+                                onLoadTestCase = { loadSong(blueMoonTestProject().copy(id = newSongId())) },
+                                onLoadSunnySide = { loadSong(onTheSunnySideProject().copy(id = newSongId())) },
+                                savedSongs = savedSongs,
+                                onOpenSavedSong = ::openSavedSong,
+                                onDeleteSavedSong = { savedSongToDelete = it },
+                                saveStatus = saveStatus,
                                 onShowScaleRoadmap = { showScaleRoadmap = true },
-                                onSectionSelected = ::selectSection,
-                                onScaleSelected = ::loadScale,
-                                onChordSelected = ::loadChord,
+                                onSectionSelected = ::focusSection,
                                 onAddSection = { showAddSection = true },
                                 onRenameSection = { sectionToRename = it },
                                 onDeleteSection = ::deleteSection,
                                 onMoveSection = ::moveSection,
                                 onCloseProject = ::requestCloseProject,
-                                modifier = Modifier.width(300.dp).fillMaxHeight(),
+                                modifier = Modifier.fillMaxWidth(),
                             )
                             // The board fills the free height, but never goes below
                             // MinBoardPanelHeight. When the window is too short, the column scrolls.
-                            BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
+                            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                                 val density = LocalDensity.current
                                 val columnHeight = maxHeight
                                 var topPanelHeight by remember { mutableStateOf(0.dp) }
@@ -571,7 +738,7 @@ fun FretProApp() {
                                     columnHeight - topPanelHeight - (if (showNavigator) navigatorHeight else 0.dp) - gaps,
                                 )
                                 Column(
-                                    modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                                    modifier = Modifier.fillMaxSize().nestedScroll(collapseOnScroll).verticalScroll(rememberScrollState()),
                                     verticalArrangement = Arrangement.spacedBy(16.dp),
                                 ) {
                                     Box(
@@ -583,16 +750,19 @@ fun FretProApp() {
                                             ScaleRoadmapPanel(
                                                 project = requireNotNull(project),
                                                 activeSectionId = activeSectionId,
-                                                activePassageIndex = activePassageIndex,
+                                                activePassageIndex = activePassageIndex.takeIf { activePassageSectionId == activeSectionId },
                                                 harmonyKind = harmonyKind,
                                                 onPassageSelected = ::selectRoadmapPassage,
+                                                onRenameSection = { sectionToRename = it },
+                                                onAddPassage = { sectionForNewPassage = it },
+                                                onRemovePassage = ::removePassage,
                                                 onHide = { showScaleRoadmap = false },
                                                 modifier = Modifier.fillMaxWidth(),
                                             )
                                         } else {
                                             // A hidden roadmap leaves a thin bar here, so the user can show it again.
                                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                                if (project?.sections?.any { it.scaleRoadmap.isNotEmpty() } == true) {
+                                                if (project != null) {
                                                     HiddenRoadmapBar(
                                                         title = requireNotNull(project).title,
                                                         onShow = { showScaleRoadmap = true },
@@ -658,6 +828,7 @@ fun FretProApp() {
                                     }
                                 }
                             }
+                            }
                         }
                     }
                 }
@@ -676,16 +847,29 @@ fun FretProApp() {
                 onDismiss = { showSettings = false },
             )
         }
-        if (showCloseProject) {
+        sectionForNewPassage?.let { section ->
+            AddPassageDialog(
+                sectionTitle = section.title,
+                initialRoot = root,
+                initialChordType = chordType,
+                accidentalStyle = accidentalStyle,
+                onDismiss = { sectionForNewPassage = null },
+                onAdd = { chord, scale ->
+                    addPassage(section.id, chord, scale)
+                    sectionForNewPassage = null
+                },
+            )
+        }
+        savedSongToDelete?.let { entry ->
             AlertDialog(
-                onDismissRequest = { showCloseProject = false },
-                title = { Text("Close ${project?.title ?: "song"}?") },
-                text = { Text("This song is not saved. Closing it removes its sections and chords.") },
+                onDismissRequest = { savedSongToDelete = null },
+                title = { Text("Delete ${entry.title}?") },
+                text = { Text("This removes the song from this device. You cannot undo this.") },
                 confirmButton = {
-                    Button(onClick = ::closeProject) { Text("Close song") }
+                    Button(onClick = { deleteSavedSong(entry) }) { Text("Delete") }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showCloseProject = false }) { Text("Keep it") }
+                    TextButton(onClick = { savedSongToDelete = null }) { Text("Keep it") }
                 },
             )
         }
@@ -696,14 +880,18 @@ fun FretProApp() {
                 onCreate = { projectTitle, sectionTitle ->
                     val section = SongSection(id = "section-1", title = sectionTitle)
                     val newProject = SongProject(
-                        id = "local-project",
+                        id = newSongId(),
                         title = projectTitle,
                         sections = listOf(section),
                     )
                     project = newProject
+                    // A new song has no saved version yet, so the autosave saves it at once.
+                    baselineProject = null
+                    projectSavedLocally = false
+                    saveFailed = false
                     activeSectionId = section.id
                     saveCurrentHarmony(newProject, section.id)
-                    showScaleRoadmap = false
+                    showScaleRoadmap = true
                     showCreateProject = false
                 },
             )
