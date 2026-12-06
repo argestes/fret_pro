@@ -57,6 +57,20 @@ class FretProAppUiTest {
         button.performClick()
     }
 
+    /**
+     * Opens the Blue Moon example. The compact layout has a button for it. The wide layout
+     * opens it from the song list of the Song tab.
+     */
+    private fun SemanticsNodeInteractionsProvider.openBlueMoon() {
+        val button = onAllNodes(hasClickAction() and hasText("Load Blue Moon test case", substring = true))
+        if (button.fetchSemanticsNodes().isNotEmpty()) {
+            clickButton("Load Blue Moon test case")
+        } else {
+            clickButton("Song", substring = false)
+            clickButton("Blue Moon", substring = false)
+        }
+    }
+
     @Test
     fun theBoardStartsOnTheDefaultScale() = runAppTest {
         setContent { FretProApp(voicingPreferences = prefs) }
@@ -68,7 +82,7 @@ class FretProAppUiTest {
     fun blueMoonOpensTheNavigatorAndNextMovesOneStep() = runAppTest {
         setContent { FretProApp(voicingPreferences = prefs) }
 
-        clickButton("Load Blue Moon test case")
+        openBlueMoon()
         navigatorShowsStep(1)
 
         clickButton("Next ·")
@@ -82,7 +96,7 @@ class FretProAppUiTest {
     fun scaleModeHidesTheNavigator() = runAppTest {
         setContent { FretProApp(voicingPreferences = prefs) }
 
-        clickButton("Load Blue Moon test case")
+        openBlueMoon()
         navigatorShowsStep(1)
 
         // The roadmap panel switches the active passage between its scale and its chord.
@@ -106,10 +120,10 @@ class FretProAppUiTest {
     fun aNewVoicingPickIsSavedAsThePreference() = runAppTest {
         setContent { FretProApp(voicingPreferences = prefs) }
 
-        clickButton("Load Blue Moon test case")
+        openBlueMoon()
         assertTrue(prefs.saved.isEmpty())
         // The first passage is Bb7, shown with its first voicing. The arrow moves to the second.
-        clickButton("›", substring = false)
+        onNodeWithContentDescription("Next voicing").performClick()
 
         val bb7 = Chord(PitchClass.parse("Bb"), ChordType.DOMINANT_SEVENTH)
         val secondVoicing = ChordVoicingGenerator.generate(Fretboard(), bb7)[1]
@@ -120,7 +134,7 @@ class FretProAppUiTest {
     fun theCompactLayoutAlsoStepsThroughTheSong() = runAppTest(width = 700, height = 1000) {
         setContent { FretProApp(voicingPreferences = prefs) }
 
-        clickButton("Load Blue Moon test case")
+        openBlueMoon()
         navigatorShowsStep(1)
 
         clickButton("Next ·")
