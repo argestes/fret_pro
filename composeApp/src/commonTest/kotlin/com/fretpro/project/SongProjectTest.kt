@@ -83,4 +83,22 @@ class SongProjectTest {
             project.sections.first { it.title == "A" }.scaleRoadmap.map { it.chordContext },
         )
     }
+
+    @Test
+    fun blueMoonBridgeFollowsTheNewRealBookChart() {
+        val bridge = blueMoonTestProject().sections.first { it.title == "B" }
+
+        assertEquals(ScaleType.MAJOR, bridge.scale?.type)
+        assertEquals(PitchClass.parse("Eb"), bridge.scale?.root)
+        assertEquals(
+            listOf(
+                "FMI7", "Bb7", "Eb6", "CMI7",
+                "FMI7", "Bb7", "Eb6", "(A9(#11))",
+                "AbMI7", "Db7", "GbMA7", "Gb6",
+                "Bb/F", "F7", "Bb7sus", "Bb7",
+            ),
+            bridge.scaleRoadmap.map { it.chordContext },
+        )
+        assertEquals(listOf("B1", "B2", "B3", "B4"), bridge.scaleRoadmap.mapNotNull { it.phrase })
+    }
 }
