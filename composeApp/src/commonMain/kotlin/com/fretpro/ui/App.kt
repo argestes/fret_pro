@@ -38,48 +38,31 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import com.fretpro.music.AccidentalStyle
-import com.fretpro.music.Chord
 import com.fretpro.music.ChordType
 import com.fretpro.music.ChordVoicing
-import com.fretpro.music.ChordVoicingGenerator
 import com.fretpro.music.Fretboard
 import com.fretpro.music.HarmonyKind
 import com.fretpro.music.PitchClass
 import com.fretpro.music.Scale
 import com.fretpro.music.ScaleType
-import com.fretpro.music.findScales
-import com.fretpro.music.VoicingPosition
-import com.fretpro.music.relatedChordType
-import com.fretpro.music.relatedScaleType
-import com.fretpro.music.scaleMatches
 import com.fretpro.music.withAccidentalSigns
+import com.fretpro.board.AddHarmonyResult
+import com.fretpro.board.BoardSession
+import com.fretpro.board.view
+import com.fretpro.training.PlatformVoicingPreferences
+import com.fretpro.training.VoicingPreferences
 import com.fretpro.print.NeckPrintJob
 import com.fretpro.print.PrinterSettings
 import com.fretpro.print.printNeck
 import com.fretpro.project.SavedChord
-import com.fretpro.project.SavedScale
-import com.fretpro.project.customNotesLabel
-import com.fretpro.project.ScalePassage
 import com.fretpro.project.SavedSongEntry
 import com.fretpro.project.SongProject
 import com.fretpro.project.SongStore
 import com.fretpro.project.chordsAsPassages
-import com.fretpro.project.passageFor
-import com.fretpro.project.removePassage
-import com.fretpro.project.addPassage
 import com.fretpro.project.SongSection
-import com.fretpro.project.TrainingRoadmap
-import com.fretpro.project.append
 import com.fretpro.project.blueMoonTestProject
-import com.fretpro.project.moveSection
 import com.fretpro.project.onTheSunnySideProject
-import com.fretpro.project.removeSection
-import com.fretpro.project.setPassageVoicing
-import com.fretpro.project.updateSection
 import kotlin.random.Random
-import com.fretpro.training.loadTrainingVoicing
-import com.fretpro.training.saveTrainingVoicing
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberUpdatedState
@@ -92,27 +75,23 @@ import kotlinx.coroutines.sync.withLock
 internal val MinBoardPanelHeight = 430.dp
 
 
-internal val DefaultRoot = PitchClass.parse("Eb")
-
 /** The wait after a change before the open song saves. */
 private const val AutosaveDelayMillis = 800L
 
 @Composable
-fun FretProApp() {
-    var root by remember { mutableStateOf(DefaultRoot) }
-    var harmonyKind by remember { mutableStateOf(HarmonyKind.SCALE) }
-    var scaleType by remember { mutableStateOf(ScaleType.NATURAL_MINOR) }
-    var chordType by remember { mutableStateOf(ChordType.MINOR) }
-    var accidentalStyle by remember { mutableStateOf(AccidentalStyle.FLATS) }
+fun FretProApp(voicingPreferences: VoicingPreferences = PlatformVoicingPreferences) {
+    // What the board shows and the song position. Each handler reads the latest session.
+    var session by remember { mutableStateOf(BoardSession()) }
+    fun update(change: (BoardSession) -> BoardSession) {
+        session = change(session)
+    }
     var showNoteNames by remember { mutableStateOf(true) }
-    var project by remember { mutableStateOf<SongProject?>(null) }
     // The song as it was when it was last opened or saved. A difference means unsaved changes.
     var baselineProject by remember { mutableStateOf<SongProject?>(null) }
     var projectSavedLocally by remember { mutableStateOf(false) }
     var savedSongs by remember { mutableStateOf(SongStore.list()) }
     var savedSongToDelete by remember { mutableStateOf<SavedSongEntry?>(null) }
     var sectionForNewPassage by remember { mutableStateOf<SongSection?>(null) }
-    var activeSectionId by remember { mutableStateOf<String?>(null) }
     var showCreateProject by remember { mutableStateOf(false) }
     var showAddSection by remember { mutableStateOf(false) }
     var showScaleRoadmap by remember { mutableStateOf(false) }
@@ -126,294 +105,71 @@ fun FretProApp() {
     // One print at a time: two jobs on the same socket mix their raster blocks.
     val printMutex = remember { Mutex() }
     var sectionToRename by remember { mutableStateOf<SongSection?>(null) }
-    var activePassageIndex by remember { mutableStateOf<Int?>(null) }
-    // The section of the passage on the board. The selected section can differ from it.
-    var activePassageSectionId by remember { mutableStateOf<String?>(null) }
-    var selectedVoicingFrets by remember { mutableStateOf<List<Int?>?>(null) }
     val fretboard = remember { Fretboard() }
-    val scale = Scale(root, scaleType)
-    // Notes the user picked on the board. Null shows the scale as it is.
-    // A new root or scale type from the pickers sets it back to null.
-    var editedNotes by remember { mutableStateOf<Set<PitchClass>?>(null) }
-    // True when the board shows a found scale under the picked notes.
-    var previewingMatch by remember { mutableStateOf(false) }
-    val chord = Chord(root, chordType)
-    val chordVoicings = remember(root, chordType) {
-        ChordVoicingGenerator.generate(fretboard, chord)
-    }
-    val selectedVoicing = chordVoicings.firstOrNull { it.fretsLowToHigh == selectedVoicingFrets }
-        ?: chordVoicings.firstOrNull()
-    // Always keep the related scale on the board; a selected voicing draws on top of it.
-    val pickedNotes = editedNotes.takeIf { harmonyKind == HarmonyKind.SCALE }
-    val showingMatch = pickedNotes != null && previewingMatch && scale.notes.containsAll(pickedNotes)
-    val highlightedNotes = if (pickedNotes != null && !showingMatch) pickedNotes else scale.notes
-    // A found scale shows the picked notes as markers and its other notes as small rings.
-    val pickedPositions = pickedNotes?.takeIf { showingMatch }?.let { notes ->
-        fretboard.stringsHighToLow.flatMapIndexed { stringIndex, positions ->
-            positions.filter { it.note in notes }.map { VoicingPosition(stringIndex, it.fret) }
-        }.toSet()
-    }
-    val highlightedPositions = selectedVoicing?.positions.takeIf { harmonyKind == HarmonyKind.CHORD }
-        ?: pickedPositions
-    val scaleMatches = remember(pickedNotes, root) {
-        pickedNotes?.takeIf { it.size >= MinNotesForScaleSearch }?.let { findScales(it, root) }.orEmpty()
-    }
-    val harmonyTypeName = if (harmonyKind == HarmonyKind.SCALE) scaleType.displayName else chordType.displayName
-    val selectionLabel = pickedNotes
-        ?.takeIf { !showingMatch }
-        ?.let { customNotesLabel(it, root, accidentalStyle) }
-        ?: "${root.displayName(accidentalStyle)} $harmonyTypeName"
-    // The section that "Add" fills: the selected one, or else the first, as in addCurrentHarmony.
-    val activeSection = project?.sections?.let { sections ->
-        sections.firstOrNull { it.id == activeSectionId } ?: sections.firstOrNull()
-    }
-    val trainingRoadmap = remember(project) { TrainingRoadmap(project) }
-    // The navigator and the upcoming voicing show only in chord mode.
-    val trainingStepIndex = trainingRoadmap.indexOf(activePassageSectionId, activePassageIndex)
-        .takeIf { harmonyKind == HarmonyKind.CHORD }
-    val upcomingTrainingStep = trainingStepIndex?.let(trainingRoadmap::upcomingAfter)
-    val upcomingChord = upcomingTrainingStep?.passage?.chord
-    val upcomingVoicing = remember(upcomingChord, fretboard) {
-        upcomingChord?.let { saved ->
-            val chordModel = Chord(saved.root, saved.type)
-            val options = ChordVoicingGenerator.generate(fretboard, chordModel)
-            val preferred = saved.voicingFretsLowToHigh
-                ?: loadTrainingVoicing(saved.root, saved.type)
-            options.firstOrNull { it.fretsLowToHigh == preferred } ?: options.firstOrNull()
-        }
-    }
-    val upcomingPositions = upcomingVoicing?.positions
-    val upcomingRoot = upcomingChord?.root
-    val upcomingLabel = upcomingTrainingStep?.passage?.chordContext
+    val view = remember(session, fretboard, voicingPreferences) { session.view(fretboard, voicingPreferences) }
 
-    fun nextSectionId(existingProject: SongProject): String {
-        var candidate = 1
-        while (existingProject.sections.any { it.id == "section-$candidate" }) candidate += 1
-        return "section-$candidate"
-    }
+    val project = session.project
+    val root = session.root
+    val harmonyKind = session.harmonyKind
+    val scaleType = session.scaleType
+    val chordType = session.chordType
+    val accidentalStyle = session.accidentalStyle
+    val activeSectionId = session.activeSectionId
+    // The roadmap panel marks the passage only when it is in the section that the panel shows.
+    val roadmapPassageIndex = session.activePassage?.takeIf { it.sectionId == activeSectionId }?.index
+    val trainingStepIndex = view.trainingStepIndex
 
-    fun defaultSectionTitle(position: Int): String = when (position) {
-        1 -> "Intro"
-        2 -> "Verse"
-        3 -> "Chorus"
-        4 -> "Bridge"
-        else -> "Section $position"
-    }
+    fun selectRoadmapPassage(section: SongSection, passageIndex: Int, kind: HarmonyKind) =
+        update { it.selectPassage(section, passageIndex, kind) }
 
-    fun loadScale(savedScale: SavedScale) {
-        root = savedScale.root
-        harmonyKind = HarmonyKind.SCALE
-        scaleType = savedScale.type
-        chordType = savedScale.type.relatedChordType()
-        accidentalStyle = savedScale.accidentalStyle
-        editedNotes = savedScale.notes
-        previewingMatch = savedScale.notes != null
-    }
+    fun selectTrainingStep(index: Int) = update { it.selectTrainingStep(index) }
 
-    fun loadChord(savedChord: SavedChord) {
-        root = savedChord.root
-        harmonyKind = HarmonyKind.CHORD
-        chordType = savedChord.type
-        savedChord.type.relatedScaleType()?.let { scaleType = it }
-        accidentalStyle = savedChord.accidentalStyle
-        editedNotes = null
-        previewingMatch = false
-        selectedVoicingFrets = savedChord.voicingFretsLowToHigh
-            ?: loadTrainingVoicing(savedChord.root, savedChord.type)
-    }
+    fun focusSection(section: SongSection) = update { it.focusSection(section) }
 
-    fun updateRoot(newRoot: PitchClass) {
-        root = newRoot
-        editedNotes = null
-        previewingMatch = false
-        if (harmonyKind == HarmonyKind.CHORD) {
-            selectedVoicingFrets = loadTrainingVoicing(newRoot, chordType)
-        }
-    }
+    fun addPassage(sectionId: String, chord: SavedChord, scale: ScaleType) =
+        update { it.addPassage(sectionId, chord, scale) }
 
-    fun updateHarmonyKind(kind: HarmonyKind) {
-        harmonyKind = kind
-        if (kind == HarmonyKind.CHORD) {
-            selectedVoicingFrets = loadTrainingVoicing(root, chordType)
-        }
-    }
+    fun removePassage(section: SongSection, index: Int) = update { it.removePassage(section.id, index) }
 
-    fun selectSection(section: SongSection) {
-        activeSectionId = section.id
-        activePassageIndex = if (section.scaleRoadmap.isEmpty()) null else 0
-        activePassageSectionId = section.id
-        section.scale?.let(::loadScale)
-            ?: section.scaleRoadmap.firstOrNull()?.scale?.let(::loadScale)
-            ?: section.chords.lastOrNull()?.let(::loadChord)
-    }
-
-    /** Marks a section as active for editing. The board and the training progression stay as they are. */
-    fun focusSection(section: SongSection) {
-        activeSectionId = section.id
-    }
-
-    fun selectRoadmapPassage(
-        section: SongSection,
-        passageIndex: Int,
-        kind: HarmonyKind,
-    ) {
-        val passage = section.scaleRoadmap.getOrNull(passageIndex) ?: return
-        activeSectionId = section.id
-        activePassageIndex = passageIndex
-        activePassageSectionId = section.id
-        when (kind) {
-            HarmonyKind.SCALE -> loadScale(passage.scale)
-            HarmonyKind.CHORD -> loadChord(passage.chord)
-        }
-    }
-
-    fun saveCurrentHarmony(existingProject: SongProject, sectionId: String) {
-        project = existingProject.updateSection(sectionId) { section ->
-            if (harmonyKind == HarmonyKind.SCALE) {
-                section.copy(
-                    scale = SavedScale(
-                        root = root,
-                        type = scaleType,
-                        accidentalStyle = accidentalStyle,
-                        notes = editedNotes,
-                    ),
-                )
-            } else {
-                // A chord goes into the section editor as a passage, with its usual scale.
-                val chord = SavedChord(
-                    root = root,
-                    type = chordType,
-                    accidentalStyle = accidentalStyle,
-                    voicingFretsLowToHigh = selectedVoicing?.fretsLowToHigh,
-                )
-                section.copy(
-                    scaleRoadmap = section.scaleRoadmap + passageFor(chord, chordType.relatedScaleType() ?: ScaleType.MAJOR),
-                )
-            }
-        }
-        activeSectionId = sectionId
-    }
-
-    /** Adds a chord from the dialog to the end of the section, and shows it on the board. */
-    fun addPassage(sectionId: String, chord: SavedChord, scale: ScaleType) {
-        val updated = project?.addPassage(sectionId, passageFor(chord, scale)) ?: return
-        project = updated
-        updated.sections.firstOrNull { it.id == sectionId }?.let { section ->
-            selectRoadmapPassage(section, section.scaleRoadmap.lastIndex, harmonyKind)
-        }
-    }
-
-    /** Removes a passage. The active passage keeps pointing at the same chord, or clears when it goes. */
-    fun removePassage(section: SongSection, index: Int) {
-        project = project?.removePassage(section.id, index)
-        if (activePassageSectionId == section.id) {
-            val active = activePassageIndex ?: return
-            activePassageIndex = when {
-                active == index -> null
-                active > index -> active - 1
-                else -> active
-            }
-        }
-    }
+    // The voicing the board shows now. A tap can come before the next composition, so do not use view.
+    fun shownVoicing(): List<Int?>? = session.view(fretboard, voicingPreferences).selectedVoicing?.fretsLowToHigh
 
     fun addCurrentHarmony() {
-        val existingProject = project
-        if (existingProject == null) {
-            showCreateProject = true
-            return
+        when (val result = session.addCurrentHarmony(shownVoicing())) {
+            AddHarmonyResult.NeedsProject -> showCreateProject = true
+            AddHarmonyResult.NeedsSection -> showAddSection = true
+            is AddHarmonyResult.Added -> session = result.session
         }
-        val targetId = activeSectionId ?: existingProject.sections.firstOrNull()?.id
-        if (targetId == null) {
-            showAddSection = true
-            return
-        }
-        saveCurrentHarmony(existingProject, targetId)
     }
 
-    fun updateScaleType(type: ScaleType) {
-        scaleType = type
-        editedNotes = null
-        previewingMatch = false
-        chordType = type.relatedChordType()
-    }
+    fun updateRoot(newRoot: PitchClass) = update { it.pickRoot(newRoot) }
 
-    fun updateChordType(type: ChordType) {
-        chordType = type
-        type.relatedScaleType()?.let { scaleType = it }
-        editedNotes = null
-        previewingMatch = false
-        selectedVoicingFrets = loadTrainingVoicing(root, type)
-    }
+    fun updateHarmonyKind(kind: HarmonyKind) = update { it.pickHarmonyKind(kind) }
 
-    /** A tap removes the note from the picked notes, or adds it. No other note changes. */
-    fun toggleNote(note: PitchClass) {
-        // Read the state now, not the values from the last composition: a tap handler
-        // can outlive that composition and hold an old note set.
-        val current = editedNotes ?: Scale(root, scaleType).notes
-        val notes = if (note in current) current - note else current + note
-        editedNotes = notes
-        // A note outside the shown scale ends the preview: the scale no longer fits.
-        if (!Scale(root, scaleType).notes.containsAll(notes)) previewingMatch = false
-    }
+    fun updateScaleType(type: ScaleType) = update { it.pickScaleType(type) }
 
-    /** Shows a found scale under the picked notes. The picked notes stay. */
-    fun showMatch(match: Scale) {
-        root = match.root
-        scaleType = match.type
-        chordType = match.type.relatedChordType()
-        previewingMatch = true
-    }
+    fun updateChordType(type: ChordType) = update { it.pickChordType(type) }
 
-    /** Empties the board, so the user can pick notes from nothing. */
-    fun clearNotes() {
-        editedNotes = emptySet()
-        previewingMatch = false
-    }
+    fun toggleNote(note: PitchClass) = update { it.toggleNote(note) }
+
+    fun showMatch(match: Scale) = update { it.showMatch(match) }
+
+    fun clearNotes() = update { it.clearNotes() }
 
     // The choice is the default for this chord type on this device. When a song passage is
     // on the board, the passage also keeps the choice, and a song save stores it.
     fun selectTrainingVoicing(voicing: ChordVoicing) {
-        selectedVoicingFrets = voicing.fretsLowToHigh
-        saveTrainingVoicing(root, chordType, voicing.fretsLowToHigh)
-        val sectionId = activePassageSectionId
-        val passageIndex = activePassageIndex
-        if (sectionId != null && passageIndex != null) {
-            project = project?.setPassageVoicing(sectionId, passageIndex, root, chordType, voicing.fretsLowToHigh)
-        }
+        voicingPreferences.save(session.root, session.chordType, voicing.fretsLowToHigh)
+        update { it.selectVoicing(voicing.fretsLowToHigh) }
     }
 
-    fun addSection(title: String) {
-        val existingProject = project ?: return
-        val section = SongSection(
-            id = nextSectionId(existingProject),
-            title = title,
-        )
-        project = existingProject.append(section)
-        activeSectionId = section.id
-    }
+    fun addSection(title: String) = update { it.addSection(title) }
 
-    fun renameSection(sectionId: String, title: String) {
-        project = project?.updateSection(sectionId) { it.copy(title = title) }
-    }
+    fun renameSection(sectionId: String, title: String) = update { it.renameSection(sectionId, title) }
 
-    fun deleteSection(sectionId: String) {
-        val updated = project?.removeSection(sectionId) ?: return
-        project = updated
-        // A new section can reuse the id, so the board passage must not point at the removed section.
-        if (activePassageSectionId == sectionId) {
-            activePassageSectionId = null
-            activePassageIndex = null
-        }
-        if (activeSectionId == sectionId) {
-            val replacement = updated.sections.firstOrNull()
-            activeSectionId = replacement?.id
-            replacement?.let(::selectSection)
-        }
-    }
+    fun deleteSection(sectionId: String) = update { it.deleteSection(sectionId) }
 
-    fun moveSection(sectionId: String, offset: Int) {
-        project = project?.moveSection(sectionId, offset)
-    }
+    fun moveSection(sectionId: String, offset: Int) = update { it.moveSection(sectionId, offset) }
 
     // Printing runs in the background. The dialog is already closed, and a snackbar shows the result.
     fun startPrint(job: NeckPrintJob) {
@@ -442,17 +198,17 @@ fun FretProApp() {
     }
 
     // Songs save on their own, like documents. An example becomes a saved song at its first change.
-    val hasUnsavedChanges = project != null && project != baselineProject
+    fun hasUnsavedChanges() = session.project != null && session.project != baselineProject
     val saveStatus = when {
         saveFailed -> "Cannot save on this device"
-        hasUnsavedChanges -> "Saving…"
+        hasUnsavedChanges() -> "Saving…"
         projectSavedLocally -> "Saved on this device"
         else -> "Example · a change saves it as your song"
     }
 
     /** Saves the open song now. A failure shows a snackbar. */
     fun saveProject(): Boolean {
-        val current = project ?: return false
+        val current = session.project ?: return false
         val saved = SongStore.save(current)
         saveFailed = !saved
         if (saved) {
@@ -488,17 +244,14 @@ fun FretProApp() {
     fun deleteSavedSong(entry: SavedSongEntry) {
         SongStore.delete(entry.id)
         savedSongs = SongStore.list()
-        if (project?.id == entry.id) projectSavedLocally = false
+        if (session.project?.id == entry.id) projectSavedLocally = false
         savedSongToDelete = null
     }
 
     fun closeProject() {
-        project = null
+        update { it.closeProject() }
         baselineProject = null
         projectSavedLocally = false
-        activeSectionId = null
-        activePassageIndex = null
-        activePassageSectionId = null
         showScaleRoadmap = false
         saveFailed = false
     }
@@ -506,22 +259,15 @@ fun FretProApp() {
     // Back to the song list. A change that is still in the wait saves first.
     // When the save fails, the song stays open, so no change is lost.
     fun requestCloseProject() {
-        if (project == null) return
-        if (!hasUnsavedChanges || saveProject()) closeProject()
+        if (session.project == null) return
+        if (!hasUnsavedChanges() || saveProject()) closeProject()
     }
 
     fun loadSong(testProject: SongProject, savedLocally: Boolean = false) {
-        project = testProject
+        update { it.loadSong(testProject) }
         baselineProject = testProject
         projectSavedLocally = savedLocally
         saveFailed = false
-        // A first section with no chords still becomes the target, and no passage of an earlier song stays active.
-        activeSectionId = testProject.sections.firstOrNull()?.id
-        activePassageIndex = null
-        activePassageSectionId = null
-        testProject.sections.firstOrNull()?.let { section ->
-            selectRoadmapPassage(section, 0, HarmonyKind.CHORD)
-        }
         showScaleRoadmap = true
         destination = Destination.SONG
         arrangementCollapsed = false
@@ -598,7 +344,7 @@ fun FretProApp() {
                             ScaleRoadmapPanel(
                                 project = requireNotNull(project),
                                 activeSectionId = activeSectionId,
-                                activePassageIndex = activePassageIndex.takeIf { activePassageSectionId == activeSectionId },
+                                activePassageIndex = roadmapPassageIndex,
                                 harmonyKind = harmonyKind,
                                 onPassageSelected = ::selectRoadmapPassage,
                                 onRenameSection = { sectionToRename = it },
@@ -636,23 +382,23 @@ fun FretProApp() {
                         FretboardPanel(
                             fretboard = fretboard,
                             root = root,
-                            highlightedNotes = highlightedNotes,
-                            highlightedPositions = highlightedPositions,
-                            upcomingRoot = upcomingRoot,
-                            upcomingPositions = upcomingPositions,
-                            upcomingLabel = upcomingLabel,
-                            selectionLabel = selectionLabel,
+                            highlightedNotes = view.highlightedNotes,
+                            highlightedPositions = view.highlightedPositions,
+                            upcomingRoot = view.upcoming?.root,
+                            upcomingPositions = view.upcoming?.positions,
+                            upcomingLabel = view.upcoming?.label,
+                            selectionLabel = view.selectionLabel,
                             harmonyKind = harmonyKind,
-                            chordVoicings = chordVoicings,
-                            selectedVoicing = selectedVoicing,
+                            chordVoicings = view.chordVoicings,
+                            selectedVoicing = view.selectedVoicing,
                             onVoicingSelected = ::selectTrainingVoicing,
                             onNoteClick = ::toggleNote.takeIf { harmonyKind == HarmonyKind.SCALE },
-                            scaleFinder = pickedNotes?.let { ScaleFinderState(it, scaleMatches, scale.takeIf { showingMatch }) },
+                            scaleFinder = view.pickedNotes?.let { ScaleFinderState(it, view.scaleMatches, view.scale.takeIf { view.showingMatch }) },
                             onMatchSelected = ::showMatch,
                             onClearNotes = ::clearNotes.takeIf { harmonyKind == HarmonyKind.SCALE },
                             showNoteNames = showNoteNames,
                             accidentalStyle = accidentalStyle,
-                            targetSectionTitle = activeSection?.title,
+                            targetSectionTitle = view.activeSection?.title,
                             onAddToProject = ::addCurrentHarmony,
                             printerAddress = printerAddress,
                             onPrint = ::startPrint,
@@ -662,13 +408,9 @@ fun FretProApp() {
                         )
                         if (trainingStepIndex != null) {
                             RoadmapTrainingNavigator(
-                                roadmap = trainingRoadmap,
+                                roadmap = view.trainingRoadmap,
                                 activeIndex = trainingStepIndex,
-                                onSelected = { index ->
-                                    trainingRoadmap.steps.getOrNull(index)?.let { step ->
-                                        selectRoadmapPassage(step.section, step.passageIndex, harmonyKind)
-                                    }
-                                },
+                                onSelected = ::selectTrainingStep,
                             )
                         }
                         Spacer(Modifier.height(2.dp))
@@ -745,7 +487,7 @@ fun FretProApp() {
                                             ScaleRoadmapPanel(
                                                 project = requireNotNull(project),
                                                 activeSectionId = activeSectionId,
-                                                activePassageIndex = activePassageIndex.takeIf { activePassageSectionId == activeSectionId },
+                                                activePassageIndex = roadmapPassageIndex,
                                                 harmonyKind = harmonyKind,
                                                 onPassageSelected = ::selectRoadmapPassage,
                                                 onRenameSection = { sectionToRename = it },
@@ -782,23 +524,23 @@ fun FretProApp() {
                                     FretboardPanel(
                                         fretboard = fretboard,
                                         root = root,
-                                        highlightedNotes = highlightedNotes,
-                                        highlightedPositions = highlightedPositions,
-                                        upcomingRoot = upcomingRoot,
-                                        upcomingPositions = upcomingPositions,
-                                        upcomingLabel = upcomingLabel,
-                                        selectionLabel = selectionLabel,
+                                        highlightedNotes = view.highlightedNotes,
+                                        highlightedPositions = view.highlightedPositions,
+                                        upcomingRoot = view.upcoming?.root,
+                                        upcomingPositions = view.upcoming?.positions,
+                                        upcomingLabel = view.upcoming?.label,
+                                        selectionLabel = view.selectionLabel,
                                         harmonyKind = harmonyKind,
-                                        chordVoicings = chordVoicings,
-                                        selectedVoicing = selectedVoicing,
+                                        chordVoicings = view.chordVoicings,
+                                        selectedVoicing = view.selectedVoicing,
                                         onVoicingSelected = ::selectTrainingVoicing,
                                         onNoteClick = ::toggleNote.takeIf { harmonyKind == HarmonyKind.SCALE },
-                                        scaleFinder = pickedNotes?.let { ScaleFinderState(it, scaleMatches, scale.takeIf { showingMatch }) },
+                                        scaleFinder = view.pickedNotes?.let { ScaleFinderState(it, view.scaleMatches, view.scale.takeIf { view.showingMatch }) },
                                         onMatchSelected = ::showMatch,
                                         onClearNotes = ::clearNotes.takeIf { harmonyKind == HarmonyKind.SCALE },
                                         showNoteNames = showNoteNames,
                                         accidentalStyle = accidentalStyle,
-                                        targetSectionTitle = activeSection?.title,
+                                        targetSectionTitle = view.activeSection?.title,
                                         onAddToProject = ::addCurrentHarmony,
                                         printerAddress = printerAddress,
                                         onPrint = ::startPrint,
@@ -811,13 +553,9 @@ fun FretProApp() {
                                             },
                                         ) {
                                             RoadmapTrainingNavigator(
-                                                roadmap = trainingRoadmap,
+                                                roadmap = view.trainingRoadmap,
                                                 activeIndex = trainingStepIndex,
-                                                onSelected = { index ->
-                                                    trainingRoadmap.steps.getOrNull(index)?.let { step ->
-                                                        selectRoadmapPassage(step.section, step.passageIndex, harmonyKind)
-                                                    }
-                                                },
+                                                onSelected = ::selectTrainingStep,
                                             )
                                         }
                                     }
@@ -870,22 +608,16 @@ fun FretProApp() {
         }
         if (showCreateProject) {
             CreateProjectDialog(
-                selectionLabel = selectionLabel,
+                selectionLabel = view.selectionLabel,
                 onDismiss = { showCreateProject = false },
                 onCreate = { projectTitle, sectionTitle ->
-                    val section = SongSection(id = "section-1", title = sectionTitle)
-                    val newProject = SongProject(
-                        id = newSongId(),
-                        title = projectTitle,
-                        sections = listOf(section),
-                    )
-                    project = newProject
+                    update {
+                        it.startProject(newSongId(), projectTitle, sectionTitle, shownVoicing())
+                    }
                     // A new song has no saved version yet, so the autosave saves it at once.
                     baselineProject = null
                     projectSavedLocally = false
                     saveFailed = false
-                    activeSectionId = section.id
-                    saveCurrentHarmony(newProject, section.id)
                     showScaleRoadmap = true
                     showCreateProject = false
                 },
@@ -895,7 +627,7 @@ fun FretProApp() {
         if (showAddSection) {
             SectionNameDialog(
                 title = "Add song section",
-                initialValue = defaultSectionTitle((project?.sections?.size ?: 0) + 1),
+                initialValue = session.nextSectionTitle(),
                 confirmLabel = "Add section",
                 onDismiss = { showAddSection = false },
                 onConfirm = { title ->

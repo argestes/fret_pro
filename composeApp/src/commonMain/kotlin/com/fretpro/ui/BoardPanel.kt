@@ -70,6 +70,7 @@ import com.fretpro.music.VoicingPosition
 import com.fretpro.print.NeckPrintJob
 import com.fretpro.print.canPrintNeck
 import com.fretpro.print.renderNeckPreview
+import com.fretpro.board.MinNotesForScaleSearch
 
 @Composable
 internal fun FretboardPanel(
@@ -268,9 +269,6 @@ internal fun FretboardPanel(
 
 /** The scale finder row takes the caption line. It is a little taller than the caption text. */
 internal val ScaleFinderRowHeight = 26.dp
-
-/** Fewer notes fit too many scales to be useful. */
-internal const val MinNotesForScaleSearch = 3
 
 /** Most matches the finder shows. */
 internal const val MaxScaleMatches = 24

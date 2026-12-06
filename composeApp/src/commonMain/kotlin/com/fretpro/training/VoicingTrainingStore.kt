@@ -8,13 +8,13 @@ private const val VoicingKeyPrefix = "fret-pro.training.voicing"
 internal expect fun getTrainingPreference(key: String): String?
 internal expect fun putTrainingPreference(key: String, value: String)
 
-fun loadTrainingVoicing(
+internal fun loadTrainingVoicing(
     root: PitchClass,
     type: ChordType,
 ): List<Int?>? = getTrainingPreference(voicingKey(root, type))
     ?.let(::decodeVoicing)
 
-fun saveTrainingVoicing(
+internal fun saveTrainingVoicing(
     root: PitchClass,
     type: ChordType,
     fretsLowToHigh: List<Int?>,
