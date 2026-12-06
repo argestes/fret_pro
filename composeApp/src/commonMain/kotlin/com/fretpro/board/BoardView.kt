@@ -75,7 +75,7 @@ fun BoardSession.view(fretboard: Fretboard, prefs: VoicingPreferences): BoardVie
 
     val roadmap = TrainingRoadmap(project)
     // The navigator and the upcoming voicing show only in chord mode.
-    val trainingStepIndex = roadmap.indexOf(activeSectionId, activePassageIndex)
+    val trainingStepIndex = roadmap.indexOf(activePassage?.sectionId, activePassage?.index)
         .takeIf { harmonyKind == HarmonyKind.CHORD }
     val upcoming = trainingStepIndex?.let(roadmap::upcomingAfter)?.passage?.let { passage ->
         val saved = passage.chord

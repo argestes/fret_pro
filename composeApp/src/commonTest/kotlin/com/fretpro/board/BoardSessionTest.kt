@@ -135,7 +135,7 @@ class BoardSessionTest {
         )
         assertEquals(PitchClass.E, withScale.root)
         assertEquals(HarmonyKind.SCALE, withScale.harmonyKind)
-        assertEquals(0, withScale.activePassageIndex)
+        assertEquals(PassageRef("a", 0), withScale.activePassage)
 
         val withPassage = BoardSession().selectSection(SongSection("b", "B", scaleRoadmap = listOf(passage)))
         assertEquals(PitchClass.G, withPassage.root)
@@ -146,12 +146,12 @@ class BoardSessionTest {
         )
         assertEquals(PitchClass.A, withChords.root)
         assertEquals(HarmonyKind.CHORD, withChords.harmonyKind)
-        assertNull(withChords.activePassageIndex)
+        assertNull(withChords.activePassage)
         assertEquals("c", withChords.activeSectionId)
     }
 
     @Test
-    fun addCurrentHarmonyAsksForAProjectThenASectionThenAppendsTheChord() {
+    fun addCurrentHarmonyAsksForAProjectThenASectionThenAppendsTheChordAsAPassage() {
         val voicing = cMajorVoicings()[1].fretsLowToHigh
 
         assertIs<AddHarmonyResult.NeedsProject>(chordSession().addCurrentHarmony(voicing))
@@ -161,7 +161,9 @@ class BoardSessionTest {
 
         val withSection = chordSession().loadSong(SongProject("song", "Song", listOf(SongSection("verse", "Verse"))))
         val added = assertIs<AddHarmonyResult.Added>(withSection.addCurrentHarmony(voicing))
-        val chord = added.session.project!!.sections.single().chords.single()
+        val passage = added.session.project!!.sections.single().scaleRoadmap.single()
+        val chord = passage.chord
+        assertEquals(SavedScale(PitchClass.C, ScaleType.MAJOR, chord.accidentalStyle), passage.scale)
         assertEquals(PitchClass.C, chord.root)
         assertEquals(ChordType.MAJOR, chord.type)
         assertEquals(voicing, chord.voicingFretsLowToHigh)
@@ -242,7 +244,7 @@ class BoardSessionTest {
 
         val chord = session.selectTrainingStep(1)
         assertEquals("verse", chord.activeSectionId)
-        assertEquals(0, chord.activePassageIndex)
+        assertEquals(PassageRef("verse", 0), chord.activePassage)
         assertEquals(HarmonyKind.CHORD, chord.harmonyKind)
         assertEquals(PitchClass.G, chord.root)
 
@@ -257,14 +259,15 @@ class BoardSessionTest {
     fun startProjectSavesTheBoardIntoTheFirstSection() {
         val voicing = cMajorVoicings()[1].fretsLowToHigh
 
-        val started = chordSession().startProject("My song", "Intro", voicing)
+        val started = chordSession().startProject("song-1", "My song", "Intro", voicing)
 
         val song = started.project!!
+        assertEquals("song-1", song.id)
         assertEquals("My song", song.title)
         val section = song.sections.single()
         assertEquals("Intro", section.title)
         assertEquals(section.id, started.activeSectionId)
-        assertEquals(SavedChord(PitchClass.C, ChordType.MAJOR, started.accidentalStyle, voicing), section.chords.single())
+        assertEquals(SavedChord(PitchClass.C, ChordType.MAJOR, started.accidentalStyle, voicing), section.scaleRoadmap.single().chord)
     }
 
     @Test
@@ -277,7 +280,7 @@ class BoardSessionTest {
 
         assertEquals(listOf("section-2", "section-1"), added.project!!.sections.map { it.id })
         assertEquals("section-1", added.activeSectionId)
-        assertNull(added.activePassageIndex)
+        assertNull(added.activePassage)
         assertEquals("Section 5", added.addSection("Bridge").addSection("Outro").nextSectionTitle())
     }
 
@@ -332,5 +335,83 @@ class BoardSessionTest {
         val upcoming = BoardSession().loadSong(song).view(fretboard, prefs).upcoming!!
 
         assertEquals(voicings[1].positions, upcoming.positions)
+    }
+
+    private fun twoChordSong(): SongProject {
+        val am = ScalePassage("Am", SavedChord(PitchClass.A, ChordType.MINOR), SavedScale(PitchClass.A, ScaleType.NATURAL_MINOR))
+        val g = ScalePassage("G", SavedChord(PitchClass.G, ChordType.MAJOR), SavedScale(PitchClass.G, ScaleType.MAJOR))
+        val c = ScalePassage("C", SavedChord(PitchClass.C, ChordType.MAJOR), SavedScale(PitchClass.C, ScaleType.MAJOR))
+        return SongProject(
+            "song",
+            "Song",
+            listOf(SongSection("intro", "Intro", scaleRoadmap = listOf(am, g)), SongSection("verse", "Verse", scaleRoadmap = listOf(c))),
+        )
+    }
+
+    @Test
+    fun loadSongShowsTheFirstChordAndDropsThePassageOfTheEarlierSong() {
+        val earlier = BoardSession().loadSong(twoChordSong()).selectTrainingStep(2)
+        assertEquals(PassageRef("verse", 0), earlier.activePassage)
+
+        val loaded = earlier.loadSong(SongProject("other", "Other", listOf(SongSection("verse", "Verse"))))
+
+        assertEquals("verse", loaded.activeSectionId)
+        assertNull(loaded.activePassage)
+    }
+
+    @Test
+    fun focusSectionChangesOnlyTheEditTarget() {
+        val session = BoardSession().loadSong(twoChordSong())
+        val verse = session.project!!.sections[1]
+
+        val focused = session.focusSection(verse)
+
+        assertEquals(session.copy(activeSectionId = "verse"), focused)
+    }
+
+    @Test
+    fun addPassageShowsTheNewPassageInTheCurrentMode() {
+        val session = BoardSession().loadSong(twoChordSong())
+
+        val added = session.addPassage("verse", SavedChord(PitchClass.D, ChordType.MINOR), ScaleType.DORIAN)
+
+        assertEquals(PassageRef("verse", 1), added.activePassage)
+        assertEquals(HarmonyKind.CHORD, added.harmonyKind)
+        assertEquals(PitchClass.D, added.root)
+        assertEquals(ScaleType.DORIAN, added.project!!.sections[1].scaleRoadmap[1].scale.type)
+    }
+
+    @Test
+    fun removePassageKeepsTheActivePassageOnTheSameChord() {
+        val onG = BoardSession().loadSong(twoChordSong()).selectTrainingStep(1)
+        assertEquals(PassageRef("intro", 1), onG.activePassage)
+
+        assertEquals(PassageRef("intro", 0), onG.removePassage("intro", 0).activePassage)
+        assertNull(onG.removePassage("intro", 1).activePassage)
+        assertEquals(PassageRef("intro", 1), onG.removePassage("verse", 0).activePassage)
+    }
+
+    @Test
+    fun aVoicingPickIsKeptInTheActivePassage() {
+        val session = BoardSession().loadSong(twoChordSong()).selectTrainingStep(2)
+        val frets = cMajorVoicings()[1].fretsLowToHigh
+
+        val picked = session.selectVoicing(frets)
+
+        assertEquals(frets, picked.project!!.sections[1].scaleRoadmap[0].chord.voicingFretsLowToHigh)
+        assertEquals(frets, picked.voicingOverride)
+    }
+
+    @Test
+    fun deletingTheSectionOfTheActivePassageClearsThePassage() {
+        val session = BoardSession().loadSong(twoChordSong()).selectTrainingStep(2)
+        val intro = session.project!!.sections[0]
+        // The edit target is the intro, and the board shows the verse passage.
+        val focused = session.focusSection(intro)
+
+        val deleted = focused.deleteSection("verse")
+
+        assertNull(deleted.activePassage)
+        assertEquals("intro", deleted.activeSectionId)
     }
 }
