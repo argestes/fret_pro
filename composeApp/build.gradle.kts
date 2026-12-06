@@ -62,3 +62,11 @@ compose.desktop {
         }
     }
 }
+
+// The UI tests open and change songs. Give them a clean home folder, so the
+// autosave never writes into the user's own ~/.fretpro/songs.
+tasks.named<Test>("desktopTest") {
+    val testHome = layout.buildDirectory.dir("test-home").get().asFile
+    systemProperty("user.home", testHome.absolutePath)
+    doFirst { testHome.deleteRecursively() }
+}
