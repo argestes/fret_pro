@@ -1,6 +1,5 @@
 package com.fretpro.board
 
-import com.fretpro.music.AccidentalStyle
 import com.fretpro.music.Chord
 import com.fretpro.music.ChordVoicing
 import com.fretpro.music.ChordVoicingGenerator
@@ -26,14 +25,11 @@ data class UpcomingOverlay(
     val label: String,
 )
 
-/** Everything the board screens show for one [BoardSession]. */
+/** What the board screens work out from one [BoardSession]. They read the plain fields from the session. */
 data class BoardView(
     val scale: Scale,
-    val chord: Chord,
-    val harmonyKind: HarmonyKind,
-    val accidentalStyle: AccidentalStyle,
     val chordVoicings: List<ChordVoicing>,
-    /** The voicing the board shows for [chord], or null when the chord has no voicing. */
+    /** The voicing the board shows for the current chord, or null when the chord has no voicing. */
     val selectedVoicing: ChordVoicing?,
     /** The picked notes in scale mode, or null when the board shows the scale as it is. */
     val pickedNotes: Set<PitchClass>?,
@@ -54,8 +50,7 @@ data class BoardView(
 /** Works out what the board shows. It reads the voicing preference, and it does not write. */
 fun BoardSession.view(fretboard: Fretboard, prefs: VoicingPreferences): BoardView {
     val scale = Scale(root, scaleType)
-    val chord = Chord(root, chordType)
-    val chordVoicings = ChordVoicingGenerator.generate(fretboard, chord)
+    val chordVoicings = ChordVoicingGenerator.generate(fretboard, Chord(root, chordType))
     val selectedVoicing = chordVoicings.pick(voicingOverride ?: prefs.load(root, chordType))
 
     val pickedNotes = editedNotes.takeIf { harmonyKind == HarmonyKind.SCALE }
@@ -91,9 +86,6 @@ fun BoardSession.view(fretboard: Fretboard, prefs: VoicingPreferences): BoardVie
 
     return BoardView(
         scale = scale,
-        chord = chord,
-        harmonyKind = harmonyKind,
-        accidentalStyle = accidentalStyle,
         chordVoicings = chordVoicings,
         selectedVoicing = selectedVoicing,
         pickedNotes = pickedNotes,

@@ -270,4 +270,57 @@ class BoardSessionTest {
         assertNull(added.activePassageIndex)
         assertEquals("Section 5", added.addSection("Bridge").addSection("Outro").nextSectionTitle())
     }
+
+    @Test
+    fun pickedNotesShowAndFindScalesOnlyInScaleMode() {
+        val picked = setOf(PitchClass.C, PitchClass.E, PitchClass.G)
+        val session = BoardSession().clearNotes()
+            .toggleNote(PitchClass.C).toggleNote(PitchClass.E).toggleNote(PitchClass.G)
+
+        val scaleView = session.view(fretboard, prefs)
+        assertEquals(picked, scaleView.pickedNotes)
+        assertEquals(picked, scaleView.highlightedNotes)
+        assertNull(scaleView.highlightedPositions)
+        assertTrue(scaleView.selectionLabel.startsWith("Custom"))
+        assertTrue(scaleView.scaleMatches.any { it.scale == Scale(PitchClass.C, ScaleType.MAJOR) })
+
+        val twoNotes = session.toggleNote(PitchClass.G).view(fretboard, prefs)
+        assertTrue(twoNotes.scaleMatches.isEmpty())
+
+        val chordView = session.pickHarmonyKind(HarmonyKind.CHORD).view(fretboard, prefs)
+        assertNull(chordView.pickedNotes)
+        assertEquals(chordView.selectedVoicing!!.positions, chordView.highlightedPositions)
+        assertTrue(chordView.scaleMatches.isEmpty())
+        assertFalse(chordView.selectionLabel.startsWith("Custom"))
+    }
+
+    @Test
+    fun addCurrentHarmonyInScaleModeSavesTheScaleWithThePickedNotes() {
+        val picked = setOf(PitchClass.C, PitchClass.E, PitchClass.G)
+        val session = BoardSession()
+            .loadSong(SongProject("song", "Song", listOf(SongSection("verse", "Verse"))))
+            .pickRoot(PitchClass.C)
+            .pickScaleType(ScaleType.MAJOR)
+            .clearNotes()
+            .toggleNote(PitchClass.C).toggleNote(PitchClass.E).toggleNote(PitchClass.G)
+
+        val added = assertIs<AddHarmonyResult.Added>(session.addCurrentHarmony(chosenVoicing = null))
+
+        val section = added.session.project!!.sections.single()
+        assertEquals(SavedScale(PitchClass.C, ScaleType.MAJOR, session.accidentalStyle, notes = picked), section.scale)
+        assertTrue(section.chords.isEmpty())
+    }
+
+    @Test
+    fun theUpcomingChordWithoutASavedVoicingUsesThePreference() {
+        val voicings = cMajorVoicings()
+        prefs.save(PitchClass.C, ChordType.MAJOR, voicings[1].fretsLowToHigh)
+        val first = ScalePassage("Am", SavedChord(PitchClass.A, ChordType.MINOR), SavedScale(PitchClass.A, ScaleType.NATURAL_MINOR))
+        val second = ScalePassage("C", SavedChord(PitchClass.C, ChordType.MAJOR), SavedScale(PitchClass.C, ScaleType.MAJOR))
+        val song = SongProject("song", "Song", listOf(SongSection("verse", "Verse", scaleRoadmap = listOf(first, second))))
+
+        val upcoming = BoardSession().loadSong(song).view(fretboard, prefs).upcoming!!
+
+        assertEquals(voicings[1].positions, upcoming.positions)
+    }
 }
