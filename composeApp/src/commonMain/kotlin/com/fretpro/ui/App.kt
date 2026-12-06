@@ -69,6 +69,7 @@ import com.fretpro.project.passageFor
 import com.fretpro.project.removePassage
 import com.fretpro.project.addPassage
 import com.fretpro.project.SongSection
+import com.fretpro.project.TrainingRoadmap
 import com.fretpro.project.append
 import com.fretpro.project.blueMoonTestProject
 import com.fretpro.project.moveSection
@@ -92,12 +93,6 @@ internal val MinBoardPanelHeight = 430.dp
 
 
 internal val DefaultRoot = PitchClass.parse("Eb")
-
-internal data class TrainingRoadmapStep(
-    val section: SongSection,
-    val passageIndex: Int,
-    val passage: ScalePassage,
-)
 
 /** The wait after a change before the open song saves. */
 private const val AutosaveDelayMillis = 800L
@@ -169,17 +164,11 @@ fun FretProApp() {
         ?.let { customNotesLabel(it, root, accidentalStyle) }
         ?: "${root.displayName(accidentalStyle)} $harmonyTypeName"
     val activeSection = project?.sections?.firstOrNull { it.id == activeSectionId }
-    val trainingRoadmap = project?.sections.orEmpty().flatMap { section ->
-        section.scaleRoadmap.mapIndexed { index, passage ->
-            TrainingRoadmapStep(section, index, passage)
-        }
-    }
-    val activeTrainingStepIndex = trainingRoadmap.indexOfFirst { step ->
-        step.section.id == activePassageSectionId && step.passageIndex == activePassageIndex
-    }.takeIf { it >= 0 }
-    val upcomingTrainingStep = activeTrainingStepIndex
-        ?.takeIf { harmonyKind == HarmonyKind.CHORD && trainingRoadmap.size > 1 }
-        ?.let { index -> trainingRoadmap[(index + 1) % trainingRoadmap.size] }
+    val trainingRoadmap = remember(project) { TrainingRoadmap(project) }
+    // The navigator and the upcoming voicing show only in chord mode.
+    val trainingStepIndex = trainingRoadmap.indexOf(activePassageSectionId, activePassageIndex)
+        .takeIf { harmonyKind == HarmonyKind.CHORD }
+    val upcomingTrainingStep = trainingStepIndex?.let(trainingRoadmap::upcomingAfter)
     val upcomingChord = upcomingTrainingStep?.passage?.chord
     val upcomingVoicing = remember(upcomingChord, fretboard) {
         upcomingChord?.let { saved ->
@@ -659,16 +648,12 @@ fun FretProApp() {
                             phone = isPhone,
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        if (
-                            harmonyKind == HarmonyKind.CHORD &&
-                            activeTrainingStepIndex != null &&
-                            activeTrainingStepIndex in trainingRoadmap.indices
-                        ) {
+                        if (trainingStepIndex != null) {
                             RoadmapTrainingNavigator(
-                                steps = trainingRoadmap,
-                                activeIndex = activeTrainingStepIndex,
+                                roadmap = trainingRoadmap,
+                                activeIndex = trainingStepIndex,
                                 onSelected = { index ->
-                                    trainingRoadmap.getOrNull(index)?.let { step ->
+                                    trainingRoadmap.steps.getOrNull(index)?.let { step ->
                                         selectRoadmapPassage(step.section, step.passageIndex, harmonyKind)
                                     }
                                 },
@@ -729,9 +714,7 @@ fun FretProApp() {
                                 val columnHeight = maxHeight
                                 var topPanelHeight by remember { mutableStateOf(0.dp) }
                                 var navigatorHeight by remember { mutableStateOf(0.dp) }
-                                val showNavigator = harmonyKind == HarmonyKind.CHORD &&
-                                    activeTrainingStepIndex != null &&
-                                    activeTrainingStepIndex in trainingRoadmap.indices
+                                val showNavigator = trainingStepIndex != null
                                 val gaps = if (showNavigator) 32.dp else 16.dp
                                 val boardPanelHeight = maxOf(
                                     MinBoardPanelHeight,
@@ -809,17 +792,17 @@ fun FretProApp() {
                                         onPrint = ::startPrint,
                                         modifier = Modifier.fillMaxWidth().height(boardPanelHeight),
                                     )
-                                    if (showNavigator) {
+                                    if (trainingStepIndex != null) {
                                         Box(
                                             Modifier.fillMaxWidth().onSizeChanged {
                                                 navigatorHeight = with(density) { it.height.toDp() }
                                             },
                                         ) {
                                             RoadmapTrainingNavigator(
-                                                steps = trainingRoadmap,
-                                                activeIndex = activeTrainingStepIndex,
+                                                roadmap = trainingRoadmap,
+                                                activeIndex = trainingStepIndex,
                                                 onSelected = { index ->
-                                                    trainingRoadmap.getOrNull(index)?.let { step ->
+                                                    trainingRoadmap.steps.getOrNull(index)?.let { step ->
                                                         selectRoadmapPassage(step.section, step.passageIndex, harmonyKind)
                                                     }
                                                 },

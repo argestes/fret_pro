@@ -54,6 +54,7 @@ import com.fretpro.music.Scale
 import com.fretpro.project.ScalePassage
 import com.fretpro.project.SongProject
 import com.fretpro.project.SongSection
+import com.fretpro.project.TrainingRoadmap
 
 @Composable
 internal fun HiddenRoadmapBar(
@@ -367,12 +368,13 @@ private enum class KeyFilter { ALL, IN_KEY, OUTSIDE }
 
 @Composable
 internal fun RoadmapTrainingNavigator(
-    steps: List<TrainingRoadmapStep>,
+    roadmap: TrainingRoadmap,
     activeIndex: Int,
     onSelected: (Int) -> Unit,
 ) {
-    val previousIndex = (activeIndex - 1).mod(steps.size)
-    val nextIndex = (activeIndex + 1).mod(steps.size)
+    val steps = roadmap.steps
+    val previousIndex = roadmap.previousIndex(activeIndex)
+    val nextIndex = roadmap.nextIndex(activeIndex)
     val current = steps[activeIndex]
 
     fun destinationLabel(prefix: String, index: Int): String {
