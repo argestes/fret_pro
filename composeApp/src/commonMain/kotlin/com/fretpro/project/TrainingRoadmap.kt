@@ -27,11 +27,19 @@ class TrainingRoadmap(project: SongProject?) {
             .takeIf { it >= 0 }
     }
 
-    fun nextIndex(index: Int): Int = (index + 1).mod(steps.size)
+    /** The index after [index]. After the last step, it is the first. [index] must be a step index. */
+    fun nextIndex(index: Int): Int {
+        require(index in steps.indices) { "No step at index $index." }
+        return (index + 1).mod(steps.size)
+    }
 
-    fun previousIndex(index: Int): Int = (index - 1).mod(steps.size)
+    /** The index before [index]. Before the first step, it is the last. [index] must be a step index. */
+    fun previousIndex(index: Int): Int {
+        require(index in steps.indices) { "No step at index $index." }
+        return (index - 1).mod(steps.size)
+    }
 
-    /** The step after [index], or null when the roadmap has fewer than two steps. */
+    /** The step after [index], or null when the roadmap has fewer than two steps or [index] is not a step index. */
     fun upcomingAfter(index: Int): TrainingRoadmapStep? =
         steps.takeIf { it.size > 1 && index in it.indices }?.get(nextIndex(index))
 }

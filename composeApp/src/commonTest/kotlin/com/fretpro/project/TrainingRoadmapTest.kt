@@ -5,6 +5,7 @@ import com.fretpro.music.PitchClass
 import com.fretpro.music.ScaleType
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -58,6 +59,28 @@ class TrainingRoadmapTest {
     }
 
     @Test
+    fun nextAndPreviousRejectAnIndexWithoutAStep() {
+        val roadmap = TrainingRoadmap(project)
+
+        assertFailsWith<IllegalArgumentException> { roadmap.nextIndex(3) }
+        assertFailsWith<IllegalArgumentException> { roadmap.previousIndex(-1) }
+        assertFailsWith<IllegalArgumentException> { TrainingRoadmap(null).nextIndex(0) }
+    }
+
+    @Test
+    fun anIndexWithoutAStepHasNoUpcomingStep() {
+        val roadmap = TrainingRoadmap(project)
+
+        assertNull(roadmap.upcomingAfter(3))
+        assertNull(roadmap.upcomingAfter(-1))
+    }
+
+    @Test
+    fun indexOfIsNullForAPassageIndexOutsideTheSection() {
+        assertNull(TrainingRoadmap(project).indexOf("verse", 2))
+    }
+
+    @Test
     fun upcomingStepWrapsFromTheLastPassageToTheFirst() {
         val roadmap = TrainingRoadmap(project)
 
@@ -78,6 +101,7 @@ class TrainingRoadmapTest {
 
         assertTrue(roadmap.steps.isEmpty())
         assertNull(roadmap.indexOf("verse", 0))
+        assertNull(roadmap.upcomingAfter(0))
     }
 
     @Test

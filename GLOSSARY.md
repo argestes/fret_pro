@@ -13,8 +13,8 @@ A named part of a **Song project**, such as Intro or Verse. It holds a saved sca
 _Avoid_: Part, block
 
 **Passage**:
-One step of a **Scale roadmap**: a chord and the scale to play over it.
-_Avoid_: Step, bar
+One item of a **Scale roadmap**: a chord and the scale to play over it.
+_Avoid_: Bar
 
 **Scale roadmap**:
 The ordered list of **Passages** in one **Section**.
@@ -23,6 +23,10 @@ _Avoid_: Progression
 **Training roadmap**:
 All **Passages** of a **Song project**, in song order, that the player steps through. After the last **Passage**, it wraps to the first.
 _Avoid_: Playlist, sequence
+
+**Training roadmap step**:
+One **Passage** of the **Training roadmap**, together with the **Section** that holds it and its index in that **Section**.
+_Avoid_: Passage (when the **Section** matters)
 
 **Board session**:
 What the neck shows now (root, scale or chord, picked notes, chosen voicing) together with the **Song project** position that put it there.
