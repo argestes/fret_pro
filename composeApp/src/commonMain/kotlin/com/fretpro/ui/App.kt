@@ -163,7 +163,10 @@ fun FretProApp() {
         ?.takeIf { !showingMatch }
         ?.let { customNotesLabel(it, root, accidentalStyle) }
         ?: "${root.displayName(accidentalStyle)} $harmonyTypeName"
-    val activeSection = project?.sections?.firstOrNull { it.id == activeSectionId }
+    // The section that "Add" fills: the selected one, or else the first, as in addCurrentHarmony.
+    val activeSection = project?.sections?.let { sections ->
+        sections.firstOrNull { it.id == activeSectionId } ?: sections.firstOrNull()
+    }
     val trainingRoadmap = remember(project) { TrainingRoadmap(project) }
     // The navigator and the upcoming voicing show only in chord mode.
     val trainingStepIndex = trainingRoadmap.indexOf(activePassageSectionId, activePassageIndex)
@@ -512,6 +515,10 @@ fun FretProApp() {
         baselineProject = testProject
         projectSavedLocally = savedLocally
         saveFailed = false
+        // A first section with no chords still becomes the target, and no passage of an earlier song stays active.
+        activeSectionId = testProject.sections.firstOrNull()?.id
+        activePassageIndex = null
+        activePassageSectionId = null
         testProject.sections.firstOrNull()?.let { section ->
             selectRoadmapPassage(section, 0, HarmonyKind.CHORD)
         }

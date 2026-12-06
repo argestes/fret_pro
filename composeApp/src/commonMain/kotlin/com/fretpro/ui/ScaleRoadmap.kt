@@ -110,7 +110,10 @@ internal fun ScaleRoadmapPanel(
     val outside = outsideNotes.indices.filter { outsideNotes[it].isNotEmpty() }
     // The chips only mark chords. Every chord stays in song order, so the training progression does not change.
     var keyFilter by remember(activeSection?.id) { mutableStateOf(KeyFilter.ALL) }
-    val markedPassages = when (keyFilter) {
+    // The chips show only when the section has chords on both sides of the key. Without the chips,
+    // an old filter could dim every tile with no way to reset it, so all chords stay marked.
+    val showKeyChips = homeKey != null && inKey.isNotEmpty() && outside.isNotEmpty()
+    val markedPassages = when (if (showKeyChips) keyFilter else KeyFilter.ALL) {
         KeyFilter.ALL -> outsideNotes.indices.toSet()
         KeyFilter.IN_KEY -> inKey.toSet()
         KeyFilter.OUTSIDE -> outside.toSet()
@@ -153,7 +156,7 @@ internal fun ScaleRoadmapPanel(
                 OutlinedButton(onClick = onHide) { Text("Hide") }
             }
 
-            if (homeKey != null && inKey.isNotEmpty() && outside.isNotEmpty()) {
+            if (showKeyChips && homeKey != null) {
                 val keyName = "${homeKey.displayName(keyStyle)} major"
                 Spacer(Modifier.height(12.dp))
                 SectionLabel("Key of this section: $keyName")
